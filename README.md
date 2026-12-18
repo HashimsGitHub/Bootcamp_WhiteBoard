@@ -1,4 +1,4 @@
-# AI Bootcamp Whiteboard v1.1
+# AI Bootcamp Whiteboard v1.2
 
 A simple classroom workspace for teaching AI: a native Canvas whiteboard, shared class chat and lesson resources. No student account or email required. A teacher creates a classroom and shares its access code. Students join, view lesson boards and send messages if enabled.
 
@@ -9,8 +9,12 @@ The live application uses Azure Static Web Apps managed Azure Functions and **Mo
 - Teacher-only editing with pen, rectangles, circles, arrows, text, sticky notes, code blocks, images, selection/movement, undo/redo, pan/zoom and presentation mode.
 - Multiple classrooms and named lesson boards, autosave, PNG and editable JSON import/export.
 - Student read-only viewing and shared chat; message moderation, teacher attachments up to 5 MB and older-message reader.
-- Teacher password and signed 12-hour sessions. Students use classroom codes, not accounts.
+- Teacher password and signed 12-hour sessions. Students use classroom codes or scan a classroom QR invite, not accounts.
 - Browser-only demo and separate local mock classroom server, neither connected to the production database.
+
+## Classroom invites
+
+Teachers select **Code / QR** to display a classroom QR code, copy the class code, or copy a join link. Students scan the QR code with their phone camera, enter a display name and join. The QR is generated locally in the browser and uses the current website domain; no third-party QR service or database changes are needed. Share invite codes and QR links only with your class.
 
 ## Azure configuration (existing Static Web App)
 

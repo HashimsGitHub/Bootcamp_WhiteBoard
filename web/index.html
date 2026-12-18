@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>AI Bootcamp Whiteboard</title><link rel="stylesheet" href="style.css">
-<script defer src="board.js"></script><script defer src="app.js?v=1.1.0"></script>
+<title>AI Bootcamp Whiteboard</title><link rel="stylesheet" href="style.css?v=1.2.0">
+<script defer src="board.js"></script><script defer src="qr.js?v=1.2.0"></script><script defer src="app.js?v=1.2.0"></script>
 </head>
 <body>
 <div id="toast" role="status" aria-live="polite" hidden></div>
@@ -31,7 +31,7 @@
   <button class="secondary teacher-only" id="createClass" title="Create classroom">+ Class</button>
   <div class="top-spacer"></div>
   <div id="syncLabel" class="sync-label"><span class="status-dot"></span><span id="syncText">Ready</span></div>
-  <button class="secondary teacher-only" id="joinCode" title="Copy classroom code" hidden>Class code</button>
+  <button class="secondary teacher-only" id="joinCode" title="Share classroom code and QR invite" hidden>Class code / QR</button>
   <button class="secondary" id="toggleChat" title="Show or hide class chat">Chat</button>
   <button class="avatar-button" id="signOut" title="Sign out"><span id="avatar">T</span><span id="displayName"></span><span class="chev">↗</span></button>
 </header>
@@ -68,6 +68,24 @@
   </aside>
 </main>
 </section>
+<dialog id="actionDialog" aria-labelledby="actionTitle" aria-describedby="actionMessage">
+  <form id="actionForm">
+    <h2 id="actionTitle"></h2>
+    <p id="actionMessage" class="dialog-copy"></p>
+    <div id="actionField" hidden><label for="actionInput" id="actionLabel"></label><input id="actionInput" maxlength="100" autocomplete="off"></div>
+    <div class="dialog-actions"><button type="button" id="actionCancel" class="secondary">Cancel</button><button type="submit" id="actionSubmit" class="primary">OK</button></div>
+  </form>
+</dialog>
+<dialog id="inviteDialog" aria-labelledby="inviteTitle" aria-describedby="inviteHelp">
+  <h2 id="inviteTitle">Invite students</h2>
+  <p id="inviteHelp" class="dialog-copy">Scan the QR code with a phone camera or enter the classroom code on the student sign-in page.</p>
+  <canvas id="inviteQr" class="invite-qr" role="img" aria-label="QR code for joining this classroom"></canvas>
+  <p id="inviteQrError" class="error" hidden>QR code unavailable. Use the classroom code below.</p>
+  <label for="inviteCode">Classroom code</label>
+  <input id="inviteCode" class="invite-code" readonly autocomplete="off" spellcheck="false">
+  <p id="inviteStatus" class="dialog-copy" role="status" hidden></p>
+  <div class="dialog-actions invite-actions"><button type="button" id="copyInviteCode" class="secondary">Copy code</button><button type="button" id="copyInviteLink" class="secondary">Copy join link</button><button type="button" id="closeInvite" class="primary">Done</button></div>
+</dialog>
 <dialog id="textDialog"><form id="textForm"><h2 id="dialogTitle">Add text</h2><label for="dialogText">Content</label><textarea id="dialogText" rows="5" maxlength="10000" required></textarea><div class="dialog-actions"><button type="button" id="cancelText" class="secondary">Cancel</button><button type="submit" class="primary">Add</button></div></form></dialog>
 <input type="file" id="imageInput" accept="image/png,image/jpeg,image/webp" hidden>
 <input type="file" id="jsonInput" accept=".json,application/json" hidden>
