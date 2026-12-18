@@ -6,7 +6,7 @@ let handlerPromise;
 function getHandler(){
   if(!handlerPromise){
     handlerPromise=connectMongo(process.env.MONGODB_URI,process.env.MONGODB_DB||'bootcamp_whiteboard')
-      .then(db=>makeApp(db,{secret:process.env.SESSION_SECRET,password:process.env.TEACHER_PASSWORD}))
+      .then(db=>makeApp(db,{secret:process.env.SESSION_SECRET,adminPassword:process.env.ADMIN_PASSWORD}))
       .catch(err=>{handlerPromise=null;throw err});
   }
   return handlerPromise;

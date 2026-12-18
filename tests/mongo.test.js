@@ -5,7 +5,7 @@ const {makeMongoAdapter,connectMongo,mongoFilter,NAMES}=require('../api/src/mong
 const clone=o=>structuredClone(o);
 function mockMongo(){
   const data=new Map(),indexes=[];
-  const matches=(r,f)=>Object.entries(f).every(([k,v])=>v&&typeof v==='object'&&'$lt'in v?r[k]<v.$lt:r[k]===v);
+  const matches=(r,f)=>Object.entries(f).every(([k,v])=>v instanceof RegExp?v.test(r[k]):v&&typeof v==='object'?'$lt'in v?r[k]<v.$lt:'$ne'in v?r[k]!==v.$ne:'$in'in v?v.$in.includes(r[k]):false:r[k]===v);
   const clean=(r,opts)=>{if(!r)return null;const x={...r};if(opts?.projection?._id===0)delete x._id;return x};
   function collection(name){
     if(!data.has(name))data.set(name,[]);
@@ -19,6 +19,7 @@ function mockMongo(){
       async findOne(f,opts){return clean(rows.find(r=>matches(r,f)),opts)},
       async insertOne(doc){rows.push({...doc});return {acknowledged:true}},
       async updateOne(f,update){const doc=rows.find(r=>matches(r,f));if(doc)Object.assign(doc,update.$set);return {matchedCount:doc?1:0}},
+      async deleteMany(f){let n=0;for(let i=rows.length-1;i>=0;i--)if(matches(rows[i],f)){rows.splice(i,1);n++}return {deletedCount:n}},
       async deleteOne(f){const i=rows.findIndex(r=>matches(r,f));if(i>=0)rows.splice(i,1);return {deletedCount:i>=0?1:0}},
       async findOneAndUpdate(f,update,opts){let r=rows.find(x=>matches(x,f));if(!r&&opts.upsert){r={...f};rows.push(r)}if(!r)return null;for(const [k,v] of Object.entries(update.$inc))r[k]=(r[k]||0)+v;return {...r}}
     };
@@ -28,8 +29,8 @@ function mockMongo(){
 test('Mongo adapter: scoped classroom, board revision and ordered chat/media workflow',async()=>{
   const mock=mockMongo(),store=makeMongoAdapter(mock);
   const password='test-password-strong',secret='test-session-secret-that-is-long-enough';
-  const h=makeApp(store,{password,secret}),call=(op,body,t)=>h(op,body,t?'Bearer '+t:'','unit-test');
-  const {token:t}=await call('login',{name:'Teacher',password});
+  const h=makeApp(store,{adminPassword:password,secret}),call=(op,body,t)=>h(op,body,t?'Bearer '+t:'','unit-test');
+  const {token:t}=await call('register',{name:'Teacher',password});
   const {room:r}=await call('create',{title:'Intro to AI'},t);
   const {token:s}=await call('join',{name:'Student',code:r.code});
   const {board:b}=await call('create-board',{roomId:r.id,title:'Lesson 1'},t);
@@ -63,5 +64,22 @@ test('Mongo connection configuration reuses pool, creates dedicated indexes, hid
   }
   await assert.rejects(connectMongo('', 'bootcamp_whiteboard',FakeClient),e=>e.status===503);
   const [a,b]=await Promise.all([connectMongo('mongodb+srv://example.invalid/','bootcamp_whiteboard',FakeClient),connectMongo('mongodb+srv://example.invalid/','bootcamp_whiteboard',FakeClient)]);
-  assert.equal(a,b);assert.equal(created,1);assert.equal(connected,1);assert.equal(mock.indexes.length,3);
+  assert.equal(a,b);assert.equal(created,1);assert.equal(connected,1);assert.equal(mock.indexes.length,5);
+});
+test('Mongo cleanup deletes only the selected classroom and legacy/orphan attachments',async()=>{
+  const mock=mockMongo(),store=makeMongoAdapter(mock),{randomUUID}=require('node:crypto');
+  const room=randomUUID(),other=randomUUID(),board=randomUUID(),otherBoard=randomUUID();
+  for(const id of [room,other])await store.insert(T.rooms,{id});
+  await store.insert(T.boards,{id:board,classroom_id:room});
+  await store.insert(T.boards,{id:otherBoard,classroom_id:other});
+  await store.putScene('legacy-scene',{board_id:board,objects:[]});
+  await store.putScene('other-scene',{board_id:otherBoard,classroom_id:other,objects:[]});
+  await store.putMedia('bootcamp_wb_'+room+'_orphan.txt','text/plain','YWJj');
+  await store.putMedia('bootcamp_wb_'+other+'_file.txt','text/plain','YWJj');
+  await store.insert(T.messages,{message_id:'a',classroom_id:room});
+  await store.insert(T.messages,{message_id:'b',classroom_id:other});
+  await store.purgeRoom(room);
+  assert.equal(mock.data.get('classrooms').length,1);assert.equal(mock.data.get('boards').length,1);
+  assert.equal(mock.data.get('messages').length,1);assert.equal(mock.data.get('attachments').length,1);
+  assert.deepEqual(mock.data.get('board_scenes').map(x=>x._id),['other-scene']);
 });

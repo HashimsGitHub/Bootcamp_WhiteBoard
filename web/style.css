@@ -13,3 +13,34 @@ dialog .dialog-actions button{min-height:40px}
 .invite-qr{display:block;max-width:100%;width:240px;height:auto;aspect-ratio:1;margin:0 auto 18px;background:white;image-rendering:pixelated;border:1px solid var(--line);border-radius:8px}
 .invite-code{font-family:ui-monospace,monospace;font-size:20px;letter-spacing:.1em;font-weight:700;text-align:center}
 #inviteStatus{margin:0 0 8px}
+
+/* Administrator workspace follows the whiteboard theme. */
+#adminPanel{min-height:100dvh;background:#f2f5f8}
+.admin-main{max-width:1180px;margin:auto;padding:28px 24px 48px}
+.admin-heading h1{font-size:30px;letter-spacing:-.035em;margin:0 0 7px}
+.admin-heading p{color:var(--muted);margin:0 0 20px}
+.admin-status{color:var(--muted);min-height:20px;margin:0 0 14px}
+.admin-status.error{color:#ad4350}
+.admin-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+.admin-card{background:#fff;border:1px solid var(--line);border-radius:13px;box-shadow:var(--shadow);padding:18px;min-width:0}
+.admin-card-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.admin-card h2{font-size:18px;margin:0;letter-spacing:-.02em}
+.admin-card h3{font-size:15px;margin:20px 0 10px}
+.admin-card-heading p{margin:5px 0 0}
+.admin-card input,.admin-card select{border:1px solid #d6dfea;border-radius:8px;background:#fff;padding:9px 12px;color:var(--ink);min-width:0;max-width:100%}
+.admin-card input{width:min(100%,190px)}
+.count{font-size:12px;font-weight:650;color:var(--muted);margin-left:4px}
+.admin-list{max-height:420px;overflow:auto}
+.admin-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:13px 0;flex-wrap:wrap}
+.admin-row:first-child{border-top:0}
+.admin-row-label{min-width:0;flex:1;overflow-wrap:anywhere}
+.admin-row-label strong{display:block;margin-bottom:4px}
+.admin-row-label p{font-size:12px;margin:0;color:var(--muted)}
+.admin-row-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.admin-row-actions button{font-size:12px;padding:7px 9px}
+.admin-row.selected{background:#edf3ff;border-radius:7px;padding-left:8px;padding-right:8px}
+.admin-detail{margin-top:18px}
+.admin-assign{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.admin-assign select{flex:1;max-width:400px}
+.admin-assign label{font-weight:650}
+@media(max-width:760px){.admin-main{padding:20px 12px}.admin-grid{grid-template-columns:1fr}.admin-topbar{height:auto;min-height:65px;flex-wrap:wrap;padding:10px 12px}.admin-list{max-height:340px}.admin-heading h1{font-size:25px}}

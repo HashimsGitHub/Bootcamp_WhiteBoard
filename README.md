@@ -1,4 +1,4 @@
-# AI Bootcamp Whiteboard v1.2
+# AI Bootcamp Whiteboard v2.0
 
 A simple classroom workspace for teaching AI: a native Canvas whiteboard, shared class chat and lesson resources. No student account or email required. A teacher creates a classroom and shares its access code. Students join, view lesson boards and send messages if enabled.
 
@@ -9,8 +9,17 @@ The live application uses Azure Static Web Apps managed Azure Functions and **Mo
 - Teacher-only editing with pen, rectangles, circles, arrows, text, sticky notes, code blocks, images, selection/movement, undo/redo, pan/zoom and presentation mode.
 - Multiple classrooms and named lesson boards, autosave, PNG and editable JSON import/export.
 - Student read-only viewing and shared chat; message moderation, teacher attachments up to 5 MB and older-message reader.
-- Teacher password and signed 12-hour sessions. Students use classroom codes or scan a classroom QR invite, not accounts.
+- Individual teacher registration with unique names, salted scrypt password hashes, classroom ownership checks and signed 12-hour sessions. Students use classroom codes or scan a classroom QR invite, not accounts.
 - Browser-only demo and separate local mock classroom server, neither connected to the production database.
+
+## User accounts and administrator control
+
+- Teacher: choose **Teacher → Create teacher account**, enter a unique teacher name and a password (12–160 characters). Registration is open; no email or invitation is required. Each teacher sees and manages only classrooms assigned to that account.
+- Student: continue to join with class code or QR and a display name. Students are temporary session identities, not registered accounts.
+- Administrator: choose **Admin** and enter the password configured in Azure as `ADMIN_PASSWORD`. The administrator is not a database user account. The control panel lists teachers and classrooms, supports disabling/re-enabling teachers, resetting passwords, deleting accounts after their classrooms are removed/reassigned, transferring classroom ownership, exporting boards to JSON and permanently deleting boards or classrooms. Classroom deletion removes saved scenes, messages and attachments. A disabled teacher's existing students can still access a classroom until it is deleted.
+- For upgrades, the previous shared teacher login is retired. Existing classrooms with the legacy owner remain intact; use the admin panel to assign them to a newly registered teacher. Previous teacher sessions must sign in again. Preserve `SESSION_SECRET` so classroom codes remain valid.
+- Remove the obsolete `TEACHER_PASSWORD` setting after deployment. Admin access is unavailable until `ADMIN_PASSWORD` is set; teacher registration and student joining do not require this setting.
+- Deletion is permanent. Close the class first and export required board backups before cleanup. Cleanup is scoped and retryable but not a multi-document transaction; rare interrupted writes may leave orphaned records. Admin lists show up to 1,000 records per list. For public institutional use, consider verified identities, registration approval and stronger shared rate limiting.
 
 ## Classroom invites
 
@@ -24,10 +33,10 @@ Existing GitHub Actions deployment remains unchanged. In Azure Portal, open your
 |---|---|
 | MONGODB_URI | MongoDB Atlas connection URI from Connect > Drivers (server-side secret) |
 | MONGODB_DB | bootcamp_whiteboard (default if absent) |
-| TEACHER_PASSWORD | Existing private teacher password, 12+ characters |
+| ADMIN_PASSWORD | Your private administrator password, 12+ characters |
 | SESSION_SECRET | Existing randomly generated session secret, at least 32 characters |
 
-Remove the legacy database API key variable when the migration is verified. Do not commit any connection string, database password, teacher password, or session secret to the public repository.
+Remove the legacy database API key variable when the migration is verified. Do not commit any connection string, database password, administrator password, or session secret to the public repository.
 
 **Atlas:** Ensure the cluster is running; grant the dedicated database user `readWrite` access to `bootcamp_whiteboard`; allow the Azure API's outbound addresses in Atlas Network Access. Do not expose the database with broad network access if a narrower allowlist is available. Managed Azure Functions may use changing outbound IPs; check the hosting/networking capabilities and use approved egress rules. Use a unique strong credential, rotate it if shared, and encode reserved URI characters as MongoDB documents.
 
@@ -41,6 +50,7 @@ For a new deployment: Free plan, GitHub source, `main`, custom build, app locati
 
 | Collection | Purpose |
 |---|---|
+| teachers | Individual teacher identities, salted password hashes, access status and session version |
 | classrooms | Classroom ID, title, join-code hash, teacher and chat settings |
 | boards | Board metadata and authoritative scene revision pointer |
 | board_scenes | Current editable board snapshot |
@@ -48,7 +58,7 @@ For a new deployment: Free plan, GitHub source, `main`, custom build, app locati
 | attachments | Binary file contents (up to 5 MB) |
 | counters | Atomic sequence counter for ordered chat history |
 
-Indexes cover classroom IDs/codes, board IDs and classroom update time, message identifiers and classroom sequence. All queries use scoped filters; students cannot access other classrooms. Board saves use conditional revision updates. Previous unreferenced scene snapshots are removed after publishing, so this is not a full revision history. Failure between scene insert and pointer update can leave an orphan snapshot. Deleted chat attachments become inaccessible through the app; their binary objects are not automatically removed.
+Indexes cover classroom IDs/codes, board IDs and classroom update time, message identifiers and classroom sequence. All queries use scoped filters; students cannot access other classrooms. Board saves use conditional revision updates. Previous unreferenced scene snapshots are removed after publishing, so this is not a full revision history. Failure between scene insert and pointer update can leave an orphan snapshot. Deleted chat attachments are removed from the database; classroom cleanup also removes historical orphaned attachment binaries.
 
 One reusable MongoClient pool per Azure Functions process, maxPoolSize 8 per server in the MongoDB topology, minPoolSize 0, bounded connection and queue timeouts. Multiple function instances each have a pool. No direct database access from browser code. Application session uses the same-origin X-Bootcamp-Session header (Azure SWA may rewrite standard Authorization). No CORS change is needed.
 
@@ -59,7 +69,7 @@ Run the mocked tests (Node 22+):
 node --test tests/*.test.js
 node tests/local-server.js
 ```
-The test server runs on http://127.0.0.1:4173 and uses in-memory storage only. Its local teacher password is `local-demo-teacher`. Data resets when stopped. For the real API, install dependencies in `api` and use Azure Functions Core Tools with local environment settings (never commit local.settings.json). The frontend expects same-origin API paths.
+The test server runs on http://127.0.0.1:4173 and uses in-memory storage only. Register a teacher using any unique name and a password of at least 12 characters. Its local administrator password is `local-demo-admin`. Data resets when stopped. For the real API, install dependencies in `api` and use Azure Functions Core Tools with local environment settings (never commit local.settings.json). The frontend expects same-origin API paths.
 
 ## Limits and considerations
 

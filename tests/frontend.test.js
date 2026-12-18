@@ -12,7 +12,7 @@ function frontend(origin='https://whiteboard.example',hash=''){
   const elements=new Map();
   const el=id=>{
     if(!elements.has(id))elements.set(id,{
-      value:'',hidden:false,open:false,classList:{toggle(){}},addEventListener(type,fn){this[type+'Listener']=fn},
+      value:'',hidden:false,open:false,childNodes:[],append(...nodes){this.childNodes.push(...nodes)},replaceChildren(...nodes){this.childNodes=nodes},setAttribute(){},removeAttribute(){},classList:{toggle(){}},addEventListener(type,fn){this[type+'Listener']=fn},
       showModal(){this.open=true},close(){this.open=false;const fn=this.closeListener;delete this.closeListener;fn?.()},
       focus(){},select(){this.selected=true;},getContext(){return {fillRect(){}}},
     });
@@ -20,7 +20,7 @@ function frontend(origin='https://whiteboard.example',hash=''){
   };
   const ctx=vm.createContext({
     URL,URLSearchParams,location:{origin,hash},Whiteboard:class{},
-    document:{getElementById:el,querySelector:()=>[...elements.values()].find(e=>e.open),querySelectorAll:()=>[],addEventListener(){}},
+    Option:class{constructor(text,value){this.textContent=text;this.value=value}},document:{createElement:()=>({childNodes:[],append(...nodes){this.childNodes.push(...nodes)}}),getElementById:el,querySelector:()=>[...elements.values()].find(e=>e.open),querySelectorAll:()=>[],addEventListener(){}},
     window:{addEventListener(){}},sessionStorage:{getItem:()=>null},navigator:{clipboard:{writeText:async value=>{ctx.copied=value}}},
   });
   vm.runInContext(qr,ctx);vm.runInContext(app,ctx);
@@ -51,4 +51,20 @@ test('QR invite uses current domain and pre-fills student code',async()=>{
   assert.equal(student.el('credential').value,'ABCDEFGHIJ_-');assert.equal(student.run('state.mode'),'student');
   const invalid=frontend('https://class.example.com','#join=abc');
   assert.equal(invalid.el('credential').value,'');
+});
+test('login switches between student, registered teacher and administrator',()=>{
+  const {el,run}=frontend();
+  run("showMode('teacher')");assert.equal(el('name').required,true);assert.equal(el('registerToggle').hidden,false);
+  el('registerToggle').onclick();assert.equal(run('state.mode'),'register');assert.equal(el('credential').minLength,12);
+  run("showMode('admin')");assert.equal(el('name').hidden,true);assert.equal(el('name').required,false);assert.equal(el('registerToggle').hidden,true);
+  run("showMode('student')");assert.equal(el('name').hidden,false);assert.equal(el('credential').type,'text');
+});
+
+test('administrator overview renders users, legacy classrooms and selected classroom boards',async()=>{
+  const {el,ctx,run}=frontend();
+  ctx.fetch=async path=>({ok:true,json:async()=>path.endsWith('admin-overview')?{teachers:[{id:'t',name:'Teacher A',active:true}],rooms:[{id:'r',title:'Legacy classroom',teacher_id:'teacher'}]}:{boards:[{id:'b',title:'Lesson 1',revision:2}]}});
+  run("state.user={role:'admin'};state.token='test-token'");
+  await run('enter()');assert.equal(el('adminPanel').hidden,false);assert.equal(el('workspace').hidden,true);
+  assert.equal(el('adminTeachers').childNodes.length,1);assert.equal(el('adminRooms').childNodes.length,1);
+  await run("selectAdminRoom('r')");assert.equal(el('adminRoomDetail').hidden,false);assert.equal(el('adminRoomTitle').textContent,'Legacy classroom');assert.equal(el('adminBoards').childNodes.length,1);
 });

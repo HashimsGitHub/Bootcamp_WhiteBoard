@@ -2,15 +2,15 @@
 const $=id=>document.getElementById(id);
 const inviteCodeFromUrl=()=>{const code=new URLSearchParams(location.hash.slice(1)).get('join')?.toUpperCase()||'';return /^[A-Z0-9_-]{12}$/.test(code)?code:''};
 let joinInvite=inviteCodeFromUrl(),inviteLink='';
-function askDialog({title,message='',label='',value='',submit='OK',danger=false}){
+function askDialog({title,message='',label='',value='',submit='OK',danger=false,password=false}){
   return new Promise(resolve=>{
     const dialog=$('actionDialog'),input=$('actionInput'),form=$('actionForm'),button=$('actionSubmit'),cancel=$('actionCancel');
     if(document.querySelector('dialog[open]')){resolve(null);return}
     $('actionTitle').textContent=title;$('actionMessage').textContent=message;
-    $('actionField').hidden=!label;$('actionLabel').textContent=label;input.value=value;input.required=!!label;
+    $('actionField').hidden=!label;$('actionLabel').textContent=label;input.value=value;input.required=!!label;input.type=password?'password':'text';input.minLength=password?12:0;input.maxLength=password?160:100;input.autocomplete=password?'new-password':'off';
     button.textContent=submit;button.classList.toggle('destructive',danger);
     let answer=null;
-    form.onsubmit=e=>{e.preventDefault();if(label&&!input.value.trim()){input.focus();return}answer=label?input.value.trim():true;dialog.close()};
+    form.onsubmit=e=>{e.preventDefault();if(label&&!input.value.trim()){input.focus();return}answer=label?(password?input.value:input.value.trim()):true;dialog.close()};
     cancel.onclick=()=>dialog.close();
     dialog.addEventListener('close',()=>resolve(answer),{once:true});
     dialog.showModal();
@@ -63,9 +63,32 @@ async function api(action,body={},binary=false){
   let result;try{result=await resp.json()}catch{throw Error('Classroom API is unavailable. Check Azure deployment and app settings, or use local demo.')}
   if(!resp.ok){const error=Error(result.error||'Request failed.');error.status=resp.status;throw error}return result;
 }
-function showMode(mode){state.mode=mode;$('studentTab').classList.toggle('active',mode==='student');$('teacherTab').classList.toggle('active',mode==='teacher');$('credentialLabel').textContent=mode==='student'?'Classroom code':'Teacher password';$('credential').type=mode==='student'?'text':'password';$('credential').placeholder=mode==='student'?'Enter the classroom code':'Enter teacher password';$('credential').value=mode==='student'?joinInvite:'';$('loginButton').textContent=mode==='student'?'Join classroom':'Sign in as teacher';$('loginError').textContent=''}
-$('teacherTab').onclick=()=>showMode('teacher');$('studentTab').onclick=()=>showMode('student');
-$('loginForm').onsubmit=async e=>{e.preventDefault();$('loginButton').disabled=true;$('loginError').textContent='';try{const result=await api(state.mode==='teacher'?'login':'join',{name:$('name').value.trim(),[state.mode==='teacher'?'password':'code']:$('credential').value});state.user=result.user;state.token=result.token;sessionStorage.setItem('bootcamp_session',JSON.stringify({user:state.user,token:state.token}));$('credential').value='';await enter(result.room?.id);if(joinInvite){joinInvite='';history.replaceState(history.state,'',location.pathname+location.search)}}catch(err){$('loginError').textContent=err.message;state.user=null;state.token='';sessionStorage.removeItem('bootcamp_session');$('welcome').hidden=false;$('workspace').hidden=true}finally{$('loginButton').disabled=false}};
+function showMode(mode){
+  state.mode=mode;const student=mode==='student',admin=mode==='admin',register=mode==='register';
+  $('studentTab').classList.toggle('active',student);$('teacherTab').classList.toggle('active',!student&&!admin);$('adminTab').classList.toggle('active',admin);
+  $('nameLabel').hidden=admin;$('name').hidden=admin;$('name').required=!admin;
+  $('nameLabel').textContent=student?'Display name':'Teacher name';$('name').placeholder=student?'Your name':'Your unique teacher name';
+  $('credentialLabel').textContent=student?'Classroom code':admin?'Administrator password':'Teacher password';
+  $('credential').type=student?'text':'password';$('credential').autocomplete=student?'off':register?'new-password':'current-password';
+  $('credential').minLength=register?12:0;$('credential').placeholder=student?'Enter the classroom code':register?'Choose a password (12+ characters)':admin?'Enter administrator password':'Enter teacher password';
+  $('credential').value=student?joinInvite:'';
+  $('loginButton').textContent=student?'Join classroom':register?'Register as teacher':admin?'Sign in as administrator':'Sign in as teacher';
+  $('registerToggle').hidden=student||admin;$('registerToggle').textContent=register?'Already registered? Sign in':'Create teacher account';
+  $('loginError').textContent='';
+}
+$('teacherTab').onclick=()=>showMode('teacher');$('studentTab').onclick=()=>showMode('student');$('adminTab').onclick=()=>showMode('admin');
+$('registerToggle').onclick=()=>showMode(state.mode==='register'?'teacher':'register');
+$('loginForm').onsubmit=async e=>{
+  e.preventDefault();$('loginButton').disabled=true;$('loginError').textContent='';
+  const mode=state.mode;
+  try{
+    const action={student:'join',teacher:'login',register:'register',admin:'admin-login'}[mode];
+    const result=await api(action,{name:$('name').value.trim(),[mode==='student'?'code':'password']:$('credential').value});
+    state.user=result.user;state.token=result.token;sessionStorage.setItem('bootcamp_session',JSON.stringify({user:state.user,token:state.token}));$('credential').value='';
+    await enter(result.room?.id);if(joinInvite){joinInvite='';history.replaceState(history.state,'',location.pathname+location.search)}
+  }catch(err){$('loginError').textContent=err.message;state.user=null;state.token='';sessionStorage.removeItem('bootcamp_session');$('welcome').hidden=false;$('workspace').hidden=true;$('adminPanel').hidden=true}
+  finally{$('loginButton').disabled=false}
+};
 $('demoButton').onclick=async()=>{state.demo=true;demoData=localDemo();state.user={name:'Demo teacher',role:'teacher'};try{await enter(DEMO_ROOM)}catch(e){fail(e)}};
 function updateRole(){
   document.querySelectorAll('.teacher-only').forEach(el=>el.hidden=!teacher());
@@ -76,7 +99,9 @@ function updateRole(){
   if(!teacher())board.setTool('pan');
 }
 async function enter(preferred){
-  $('welcome').hidden=true;$('workspace').hidden=false;state.paused=false;state.epoch++;updateRole();board.resize();
+  $('welcome').hidden=true;state.paused=false;state.epoch++;
+  if(state.user?.role==='admin'){$('workspace').hidden=true;$('adminPanel').hidden=false;await loadAdmin();return}
+  $('adminPanel').hidden=true;$('workspace').hidden=false;updateRole();board.resize();
   if(innerWidth<700)$('chatPanel').hidden=true;
   const result=await api('classes');state.rooms=result.rooms;fillRooms();
   if(state.rooms.length){const room=state.rooms.find(r=>r.id===preferred)||state.rooms[0];await openRoom(room.id)}else{state.room=null;state.boards=[];state.current=null;fillBoards();showEmpty('Create a classroom','Create your first classroom, then share its access code.','Create classroom');sync('No classroom selected');$('message').disabled=true;$('sendMessage').disabled=true;renderMessages()}
@@ -96,7 +121,7 @@ async function refresh(force=false){
   if(!state.room||state.pollBusy||state.paused&&!force)return;
   state.pollBusy=true;const epoch=state.epoch,roomId=state.room.id;
   try{const data=await api('poll',{roomId});if(epoch!==state.epoch||state.room?.id!==roomId)return;
-    state.room=data.room;state.boards=data.boards;fillBoards();$('chatSubtitle').textContent=state.room.title;$('chatEnabled').checked=!!data.chat_enabled;$('joinCode').hidden=!teacher()||state.demo;$('joinCode').textContent='Code / QR';$('joinCode').disabled=!state.room.code;
+    state.room=data.room;state.boards=data.boards;if(state.current&&!state.boards.some(b=>b.id===state.current.id)&&!state.dirty&&!state.saving)clearCurrent();fillBoards();$('chatSubtitle').textContent=state.room.title;$('chatEnabled').checked=!!data.chat_enabled;$('joinCode').hidden=!teacher()||state.demo;$('joinCode').textContent='Code / QR';$('joinCode').disabled=!state.room.code;
     const incoming=data.messages||[];const min=incoming.length?Number(incoming[0].sequence):Infinity;const older=incoming.length>=80?state.messages.filter(m=>Number(m.sequence)<min):[];state.messages=[...older,...incoming];renderMessages();
     $('olderMessages').hidden=state.demo||state.messages.length<80;$('message').disabled=!teacher()&&!data.chat_enabled;$('sendMessage').disabled=$('message').disabled;$('chatHint').textContent=$('message').disabled?'The teacher has paused student messages.':'Share links, notes or code.';
     if(!state.current){if(state.boards.length)await openBoard(state.boards[0].id,epoch);else{showEmpty(teacher()?'Create a whiteboard':'Waiting for the teacher','Select a board when it becomes available.','Create board');sync('No boards yet');}}
@@ -134,12 +159,99 @@ $('boardSelect').onchange=e=>{const value=e.target.value;guardedSwitch(()=>openB
 $('saveBoard').onclick=()=>{state.paused=false;saveNow().then(schedulePoll).catch(fail)};
 $('exportJson').onclick=evidenceBackup;$('exportPng').onclick=async()=>{try{download(await board.png(),safeName(state.current?.title)+'.png')}catch(e){fail(e)}};
 $('joinCode').onclick=showInvite;
-$('signOut').onclick=async()=>{if(state.dirty||state.saving){try{await saveNow()}catch(e){if(!await askDialog({title:'Unsaved changes',message:'Unsaved changes remain. Leave anyway? Download JSON first if needed.',submit:'Leave anyway',danger:true}))return}}clearTimeout(state.pollTimer);clearTimeout(state.saveTimer);state.epoch++;state.user=null;state.room=null;state.current=null;state.token='';state.demo=false;state.dirty=false;state.paused=false;sessionStorage.removeItem('bootcamp_session');$('workspace').hidden=true;$('welcome').hidden=false;};
+$('signOut').onclick=async()=>{if(state.dirty||state.saving){try{await saveNow()}catch(e){if(!await askDialog({title:'Unsaved changes',message:'Unsaved changes remain. Leave anyway? Download JSON first if needed.',submit:'Leave anyway',danger:true}))return}}clearTimeout(state.pollTimer);clearTimeout(state.saveTimer);state.epoch++;state.user=null;state.room=null;state.current=null;state.token='';state.demo=false;state.dirty=false;state.paused=false;sessionStorage.removeItem('bootcamp_session');$('workspace').hidden=true;$('adminPanel').hidden=true;$('welcome').hidden=false;};
 $('toggleChat').onclick=()=>{$('chatPanel').hidden=!$('chatPanel').hidden};$('closeChat').onclick=()=>{$('chatPanel').hidden=true};
 $('fullscreen').onclick=()=>{document.body.classList.toggle('present');toast('Presentation mode. Press Escape or tap Exit presentation.');$('exitPresent').hidden=!document.body.classList.contains('present')};
 $('exitPresent').onclick=()=>{document.body.classList.remove('present');$('exitPresent').hidden=true};
 function textWithLinks(text){const frag=document.createDocumentFragment(),parts=String(text).split(/(https?:\/\/[^\s<>]+)/g);for(const part of parts){if(/^https?:\/\//.test(part)){let url;try{url=new URL(part)}catch{}if(url&&(url.protocol==='http:'||url.protocol==='https:')){const a=document.createElement('a');a.href=url.href;a.textContent=part;a.target='_blank';a.rel='noopener noreferrer';frag.append(a);continue}}frag.append(document.createTextNode(part))}return frag}
 const element=(tag,cls,text)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(text!==undefined)el.textContent=text;return el};
+const manager={teachers:[],rooms:[],boards:[],selected:null,busy:false};
+function adminStatus(text,error=false){$('adminStatus').textContent=text;$('adminStatus').classList.toggle('error',error)}
+function adminButton(text,handler,danger=false){const btn=element('button','secondary'+(danger?' danger':''),text);btn.type='button';btn.onclick=handler;return btn}
+const ownerName=room=>manager.teachers.find(t=>t.id===room.teacher_id)?.name||(room.teacher_id==='teacher'?'Legacy classroom · unassigned':'Unassigned teacher');
+function adminRow(title,subtitle,actions,selected=false){
+  const row=element('div','admin-row'+(selected?' selected':'')),label=element('div','admin-row-label'),buttons=element('div','admin-row-actions');
+  label.append(element('strong','',title),element('p','',subtitle));buttons.append(...actions);row.append(label,buttons);return row;
+}
+function renderAdmin(){
+  const teacherSearch=$('teacherSearch').value.toLowerCase(),roomSearch=$('roomSearch').value.toLowerCase();
+  $('teacherCount').textContent=manager.teachers.length;$('roomCount').textContent=manager.rooms.length;
+  const teachers=$('adminTeachers'),rooms=$('adminRooms');teachers.replaceChildren();rooms.replaceChildren();
+  for(const t of manager.teachers.filter(t=>t.name.toLowerCase().includes(teacherSearch))){
+    const count=manager.rooms.filter(r=>r.teacher_id===t.id).length;
+    teachers.append(adminRow(t.name,(t.active?'Active':'Disabled')+' · '+count+' classroom'+(count===1?'':'s'),[
+      adminButton(t.active?'Disable':'Enable',()=>changeTeacher(t)),
+      adminButton('Reset password',()=>resetTeacher(t)),
+      adminButton('Delete',()=>deleteTeacher(t),true)
+    ]));
+  }
+  if(!teachers.childNodes.length)teachers.append(element('p','muted','No matching teachers.'));
+  for(const r of manager.rooms.filter(r=>(r.title+' '+ownerName(r)).toLowerCase().includes(roomSearch)))
+    rooms.append(adminRow(r.title,ownerName(r)+(r.deleting?' · Cleanup pending':''),[adminButton('Manage',()=>selectAdminRoom(r.id))],manager.selected===r.id));
+  if(!rooms.childNodes.length)rooms.append(element('p','muted','No matching classrooms.'));
+  renderAdminRoom();
+}
+function renderAdminRoom(){
+  const room=manager.rooms.find(r=>r.id===manager.selected);$('adminRoomDetail').hidden=!room;if(!room)return;
+  $('adminRoomTitle').textContent=room.title;$('adminRoomOwner').textContent=ownerName(room)+(room.deleting?' · Cleanup pending':'');
+  const select=$('assignTeacher');select.replaceChildren(new Option('Select active teacher',''));
+  manager.teachers.filter(t=>t.active).forEach(t=>select.append(new Option(t.name,t.id)));select.value=manager.teachers.some(t=>t.id===room.teacher_id&&t.active)?room.teacher_id:'';
+  $('adminAssign').disabled=room.deleting;$('assignTeacher').disabled=room.deleting;
+  const boards=$('adminBoards');boards.replaceChildren();
+  for(const b of manager.boards)boards.append(adminRow(b.title,b.deleting?'Cleanup pending':'Revision '+b.revision,[
+    adminButton('Export JSON',()=>exportAdminBoard(room,b)),
+    adminButton('Delete',()=>deleteAdminBoard(room,b),true)
+  ]));
+  if(!manager.boards.length)boards.append(element('p','muted','No boards in this classroom.'));
+}
+async function loadAdmin(){
+  const data=await api('admin-overview');manager.teachers=data.teachers;manager.rooms=data.rooms;
+  if(!manager.rooms.some(r=>r.id===manager.selected)){manager.selected=null;manager.boards=[]}
+  let limited=data.limited;
+  if(manager.selected){const b=await api('admin-boards',{roomId:manager.selected});manager.boards=b.boards;limited=limited||b.limited}
+  renderAdmin();adminStatus(limited?'Showing up to 1,000 records per list.':'Administration data loaded.');
+}
+async function adminRun(fn,success){
+  if(manager.busy)return;manager.busy=true;
+  $('adminPanel').setAttribute('aria-busy','true');adminStatus('Working…');
+  try{await fn();await loadAdmin();if(success)adminStatus(success)}catch(e){adminStatus(e.message,true);if(e.status===401){sessionStorage.removeItem('bootcamp_session');state.token='';state.user=null;$('adminPanel').hidden=true;$('welcome').hidden=false;showMode('admin');$('loginError').textContent=e.message}}finally{manager.busy=false;$('adminPanel').removeAttribute('aria-busy')}
+}
+async function selectAdminRoom(id){
+  if(manager.busy)return;manager.busy=true;adminStatus('Loading whiteboards…');
+  try{const result=await api('admin-boards',{roomId:id});manager.selected=id;manager.boards=result.boards;renderAdmin();adminStatus(result.limited?'Showing up to 1,000 boards.':'Classroom selected.')}catch(e){adminStatus(e.message,true)}finally{manager.busy=false}
+}
+async function changeTeacher(t){
+  if(!await askDialog({title:t.active?'Disable teacher':'Enable teacher',message:t.active?'Disable '+t.name+' and revoke their current sessions? Their classrooms are preserved.':'Restore teacher sign-in for '+t.name+'?',submit:t.active?'Disable':'Enable',danger:t.active}))return;
+  await adminRun(()=>api('admin-teacher-status',{teacherId:t.id,active:!t.active}),'Teacher access updated.');
+}
+async function resetTeacher(t){
+  const password=await askDialog({title:'Reset teacher password',message:'Set a new password for '+t.name+'. Share it with the teacher privately.',label:'New password (12+ characters)',password:true,submit:'Reset'});
+  if(!password)return;await adminRun(()=>api('admin-reset-password',{teacherId:t.id,password}),'Password reset; old sessions revoked.');
+}
+async function deleteTeacher(t){
+  if(!await askDialog({title:'Delete teacher',message:'Permanently delete '+t.name+'? Classrooms must be reassigned or deleted first.',submit:'Delete teacher',danger:true}))return;
+  await adminRun(()=>api('admin-delete-teacher',{teacherId:t.id}),'Teacher account deleted.');
+}
+async function deleteAdminBoard(r,b){
+  if(!await askDialog({title:'Delete whiteboard',message:'Permanently delete “'+b.title+'” and its saved drawing data? Export a backup first if needed.',submit:'Delete board',danger:true}))return;
+  await adminRun(()=>api('admin-delete-board',{roomId:r.id,boardId:b.id}),'Whiteboard deleted.');
+}
+async function exportAdminBoard(r,b){
+  await adminRun(async()=>{const data=await api('admin-export-board',{roomId:r.id,boardId:b.id});download(new Blob([JSON.stringify({format:'bootcamp-whiteboard-v1',title:data.board.title,objects:data.objects},null,2)],{type:'application/json'}),safeName(data.board.title)+'.json')},'Board backup exported.');
+}
+$('adminDeleteRoom').onclick=async()=>{
+  const r=manager.rooms.find(r=>r.id===manager.selected);if(!r)return;
+  if(!await askDialog({title:'Delete classroom',message:'Permanently delete “'+r.title+'”, including all boards, chat messages and attachments? This cannot be undone.',submit:'Delete classroom',danger:true}))return;
+  await adminRun(()=>api('admin-delete-class',{roomId:r.id}),'Classroom and associated content deleted.');
+};
+$('adminAssign').onclick=async()=>{
+  const r=manager.rooms.find(r=>r.id===manager.selected),teacherId=$('assignTeacher').value,t=manager.teachers.find(x=>x.id===teacherId);if(!r||!t||r.teacher_id===teacherId)return;
+  if(!await askDialog({title:'Assign classroom',message:'Transfer “'+r.title+'” to '+t.name+'? The previous teacher will lose access.',submit:'Assign'}))return;
+  await adminRun(()=>api('admin-assign-class',{roomId:r.id,teacherId}),'Classroom ownership updated.');
+};
+$('adminRefresh').onclick=()=>adminRun(async()=>{},'Administration data refreshed.');
+$('teacherSearch').oninput=renderAdmin;$('roomSearch').oninput=renderAdmin;
+$('adminSignOut').onclick=()=>{if(manager.busy)return;state.user=null;state.token='';sessionStorage.removeItem('bootcamp_session');manager.selected=null;manager.teachers=[];manager.rooms=[];manager.boards=[];$('adminPanel').hidden=true;$('welcome').hidden=false;showMode('admin')};
 let lastRendered='';
 function renderMessages(){
   const signature=state.messages.map(m=>m.message_id).join('|')+':'+teacher();if(signature===lastRendered&&$('messages').childNodes.length)return;lastRendered=signature;

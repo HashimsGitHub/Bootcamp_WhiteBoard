@@ -8,8 +8,8 @@ function mongoFilter(where){
   for(const [key,value] of Object.entries(where||{})){
     if(!/^[a-z_][a-z0-9_]*$/i.test(key))fail(400,'Invalid database filter.');
     if(value!==null&&typeof value==='object'){
-      if(Array.isArray(value)||Object.keys(value).length!==1||!('lt'in value))fail(400,'Invalid database filter.');
-      result[key]={$lt:value.lt};
+      if(Array.isArray(value)||Object.keys(value).length!==1||!('lt'in value||'ne'in value))fail(400,'Invalid database filter.');
+      result[key]='lt'in value?{$lt:value.lt}:{$ne:value.ne};
     }else result[key]=value;
   }
   return result;
@@ -48,6 +48,22 @@ function makeMongoAdapter(db){
       if(!Object.keys(where||{}).length)fail(400,'Delete filter required.');
       await collection(table).deleteOne(mongoFilter(where));return {success:true};
     })},
+    async purgeBoard(roomId,boardId){return operation(async()=>{
+      await collection(NAMES.scenes).deleteMany({board_id:boardId});
+      await collection(T.boards).deleteOne({id:boardId,classroom_id:roomId});
+    })},
+    async purgeRoom(roomId){return operation(async()=>{
+      const boards=await collection(T.boards).find({classroom_id:roomId},{projection:{_id:0,id:1}}).toArray();
+      // Legacy scenes did not store classroom_id; clean them via their board IDs too.
+      if(boards.length)await collection(NAMES.scenes).deleteMany({board_id:{$in:boards.map(b=>b.id)}});
+      await collection(NAMES.scenes).deleteMany({classroom_id:roomId});
+      await collection(T.messages).deleteMany({classroom_id:roomId});
+      // Attachment filenames historically embed the classroom UUID, including orphaned files.
+      await collection(NAMES.media).deleteMany({_id:new RegExp('^bootcamp_wb_'+roomId+'_')});
+      await collection(T.boards).deleteMany({classroom_id:roomId});
+      await collection(T.rooms).deleteOne({id:roomId});
+    })},
+    async removeMedia(filename){return operation(()=>collection(NAMES.media).deleteOne({_id:filename}))},
     async getScene(docId){return operation(()=>collection(NAMES.scenes).findOne({_id:docId},{projection:{_id:0}}))},
     async putScene(docId,data){return operation(async()=>{await collection(NAMES.scenes).insertOne({...data,_id:docId});return {success:true}})},
     async removeScene(docId){return operation(()=>collection(NAMES.scenes).deleteOne({_id:docId}))},
@@ -66,9 +82,11 @@ function makeMongoAdapter(db){
 }
 async function ensureIndexes(db){
   await Promise.all([
-    db.collection(T.rooms).createIndexes([{key:{id:1},unique:true},{key:{join_code_hash:1},unique:true},{key:{created_at:-1}}]),
+    db.collection(T.rooms).createIndexes([{key:{id:1},unique:true},{key:{join_code_hash:1},unique:true},{key:{created_at:-1}},{key:{teacher_id:1,created_at:-1}}]),
     db.collection(T.boards).createIndexes([{key:{id:1},unique:true},{key:{classroom_id:1,updated_at:-1}}]),
-    db.collection(T.messages).createIndexes([{key:{message_id:1},unique:true},{key:{sequence:1},unique:true},{key:{classroom_id:1,sequence:-1}}])
+    db.collection(T.messages).createIndexes([{key:{message_id:1},unique:true},{key:{sequence:1},unique:true},{key:{classroom_id:1,sequence:-1}}]),
+    db.collection(T.teachers).createIndexes([{key:{id:1},unique:true},{key:{name_key:1},unique:true},{key:{created_at:-1}}]),
+    db.collection(NAMES.scenes).createIndexes([{key:{board_id:1}},{key:{classroom_id:1}}])
   ]);
 }
 let cached;

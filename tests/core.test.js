@@ -4,7 +4,8 @@ const {makeApp,T}=require('../api/src/core');const {memoryDB}=require('./memory-
 const PASSWORD='demo-test-password-123',SECRET='test-only-secret-long-enough-not-for-production';
 const obj=()=>({id:randomUUID(),type:'rect',x:20,y:30,w:200,h:100,stroke:4,color:'#263650'});
 test('teacher creates classroom, student joins, boards save with revision CAS, chat and isolated attachments',async()=>{
-  const db=memoryDB(),h=makeApp(db,{password:PASSWORD,secret:SECRET});const req=(action,body,t)=>h(action,body,t?'Bearer '+t:'','test');
+  const db=memoryDB(),h=makeApp(db,{adminPassword:PASSWORD,secret:SECRET});const req=(action,body,t)=>h(action,body,t?'Bearer '+t:'','test');
+  await req('register',{name:'Teacher',password:PASSWORD});
   await assert.rejects(req('login',{name:'Teacher',password:'wrong'}),e=>e.status===401);
   const {token:t}=await req('login',{name:'Teacher',password:PASSWORD});const {room:r}=await req('create',{title:'Day 1'},t);
   const {token:s,room:sr}=await req('join',{name:'Student',code:r.code});assert.equal(sr.code,undefined);
@@ -27,8 +28,8 @@ test('teacher creates classroom, student joins, boards save with revision CAS, c
 });
  test('SWA session header ignores platform Authorization and uses only app session',async()=>{
  const {sessionAuthorization}=require('../api/src/core');
- const db=memoryDB(),h=makeApp(db,{password:PASSWORD,secret:SECRET});
- const {token}=await h('login',{name:'Teacher',password:PASSWORD},'','test');
+ const db=memoryDB(),h=makeApp(db,{adminPassword:PASSWORD,secret:SECRET});
+ const {token}=await h('register',{name:'Teacher',password:PASSWORD},'','test');
  const headers=new Headers({'authorization':'Bearer azure-platform-token','x-bootcamp-session':token});
  assert.equal(sessionAuthorization(headers),'Bearer '+token);
  assert.deepEqual(await h('classes',{},sessionAuthorization(headers)),{rooms:[]});
@@ -37,3 +38,63 @@ test('teacher creates classroom, student joins, boards save with revision CAS, c
  await assert.rejects(h('classes',{},sessionAuthorization(noToken)),e=>e.status===401&&e.message==='Please sign in.');
  await assert.rejects(h('classes',{},sessionAuthorization(new Headers({'x-bootcamp-session':'fake'}))),e=>e.status===401&&e.message==='Invalid session.');
  });
+
+test('individual teacher registration, ownership isolation and administrator account lifecycle',async()=>{
+  const db=memoryDB(),h=makeApp(db,{adminPassword:PASSWORD,secret:SECRET}),call=(op,body,t)=>h(op,body,t?'Bearer '+t:'','accounts-test');
+  const legacy={id:randomUUID(),teacher_id:'teacher',title:'Legacy lesson',created_at:new Date().toISOString(),chat_enabled:1};
+  await db.insert(T.rooms,legacy);
+  const alice=await call('register',{name:'Alice Teacher',password:PASSWORD});
+  const bob=await call('register',{name:'Bob Teacher',password:PASSWORD});
+  assert.notEqual(alice.user.sub,bob.user.sub);
+  await assert.rejects(call('register',{name:'  ALICE TEACHER ',password:PASSWORD}),e=>e.status===409);
+  await assert.rejects(call('register',{name:'Administrator',password:PASSWORD}),e=>e.status===400);
+  await assert.rejects(call('register',{name:'Weak name',password:'short'}),e=>e.status===400);
+  assert.ok(db.tables[T.teachers].every(t=>t.password_hash!==PASSWORD&&t.salt&&t.session_version));
+  assert.notEqual(db.tables[T.teachers][0].password_hash,db.tables[T.teachers][1].password_hash);
+  assert.equal((await call('classes',{},alice.token)).rooms.length,0);
+  const {room:r}=await call('create',{title:'Alice only'},alice.token);
+  const {board:b}=await call('create-board',{roomId:r.id,title:'Lesson'},alice.token);
+  await call('save',{roomId:r.id,boardId:b.id,revision:0,objects:[obj()]},alice.token);
+  assert.equal((await call('classes',{},bob.token)).rooms.length,0);
+  for(const [op,body] of [['poll',{roomId:r.id}],['board',{roomId:r.id,boardId:b.id}],['save',{roomId:r.id,boardId:b.id,revision:1,objects:[]}],['message',{roomId:r.id,text:'Forbidden'}],['create-board',{roomId:r.id,title:'Forbidden'}]])
+    await assert.rejects(call(op,body,bob.token),e=>e.status===403);
+  const {token:s}=await call('join',{name:'Student',code:r.code});
+  await assert.rejects(call('admin-overview',{},s),e=>e.status===403);
+  await assert.rejects(call('admin-overview',{},alice.token),e=>e.status===403);
+  await assert.rejects(call('admin-login',{password:'wrong'}),e=>e.status===401);
+  const {token:a}=await call('admin-login',{password:PASSWORD});
+  const overview=await call('admin-overview',{},a);assert.equal(overview.teachers.length,2);assert.equal(overview.rooms.length,2);
+  assert.ok(overview.teachers.every(t=>!('password_hash'in t)&&!('salt'in t)&&!('session_version'in t)));
+  await call('admin-assign-class',{roomId:legacy.id,teacherId:bob.user.sub},a);
+  assert.equal((await call('classes',{},bob.token)).rooms[0].id,legacy.id);
+  await call('admin-assign-class',{roomId:r.id,teacherId:bob.user.sub},a);
+  await assert.rejects(call('poll',{roomId:r.id},alice.token),e=>e.status===403);
+  assert.equal((await call('board',{roomId:r.id,boardId:b.id},bob.token)).objects.length,1);
+  assert.equal((await call('board',{roomId:r.id,boardId:b.id},s)).objects.length,1);
+  await call('admin-teacher-status',{teacherId:bob.user.sub,active:false},a);
+  await assert.rejects(call('classes',{},bob.token),e=>e.status===401);
+  await assert.rejects(call('login',{name:'Bob Teacher',password:PASSWORD}),e=>e.status===401);
+  await call('admin-teacher-status',{teacherId:bob.user.sub,active:true},a);
+  await call('admin-reset-password',{teacherId:bob.user.sub,password:'Brand-new-password-456'},a);
+  await assert.rejects(call('login',{name:'Bob Teacher',password:PASSWORD}),e=>e.status===401);
+  const fresh=await call('login',{name:'bob teacher',password:'Brand-new-password-456'});
+  assert.equal((await call('classes',{},fresh.token)).rooms.length,2);
+  await assert.rejects(call('admin-delete-teacher',{teacherId:bob.user.sub},a),e=>e.status===409);
+  await call('upload',{roomId:r.id,name:'lesson.txt',base64:Buffer.from('notes').toString('base64')},fresh.token);
+  await call('message',{roomId:r.id,text:'Hello'},s);
+  await call('admin-delete-board',{roomId:r.id,boardId:b.id},a);assert.equal(db.docs.size,0);
+  await call('admin-delete-class',{roomId:r.id},a);assert.equal(db.media.size,0);assert.equal(db.tables[T.messages].length,0);
+  await assert.rejects(call('join',{name:'Student',code:r.code}),e=>e.status===404);
+  await assert.rejects(call('poll',{roomId:r.id},s),e=>e.status===404);
+  assert.equal(db.tables[T.rooms].length,1);
+  await call('admin-delete-class',{roomId:legacy.id},a);await call('admin-delete-teacher',{teacherId:bob.user.sub},a);
+  await assert.rejects(call('classes',{},fresh.token),e=>e.status===401);
+  assert.equal(db.tables[T.teachers].length,1);
+});
+
+test('teacher registration works even before administrator password is configured',async()=>{
+  const h=makeApp(memoryDB(),{secret:SECRET});
+  await assert.rejects(h('admin-login',{password:PASSWORD}),e=>e.status===503);
+  const t=await h('register',{name:'New teacher',password:PASSWORD});
+  assert.equal(t.user.role,'teacher');
+});

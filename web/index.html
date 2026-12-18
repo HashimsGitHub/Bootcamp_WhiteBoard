@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>AI Bootcamp Whiteboard</title><link rel="stylesheet" href="style.css?v=1.2.0">
-<script defer src="board.js"></script><script defer src="qr.js?v=1.2.0"></script><script defer src="app.js?v=1.2.0"></script>
+<title>AI Bootcamp Whiteboard</title><link rel="stylesheet" href="style.css?v=2.0.0">
+<script defer src="board.js"></script><script defer src="qr.js?v=2.0.0"></script><script defer src="app.js?v=2.0.0"></script>
 </head>
 <body>
 <div id="toast" role="status" aria-live="polite" hidden></div>
@@ -15,13 +15,40 @@
     </div>
   </div>
   <div class="login-area">
-    <div class="login-card"><div class="eyebrow">AI BOOTCAMP</div><h2>Welcome to class</h2><p>Join a classroom or sign in as the teacher.</p>
-      <div class="toggle" aria-label="Sign-in mode"><button id="studentTab" class="active">Student</button><button id="teacherTab">Teacher</button></div>
-      <form id="loginForm"><label for="name">Display name</label><input id="name" maxlength="60" required placeholder="Your name" autocomplete="nickname"><label id="credentialLabel" for="credential">Classroom code</label><input id="credential" required maxlength="160" placeholder="Enter the classroom code" autocomplete="off"><button class="primary" type="submit" id="loginButton">Join classroom</button><p id="loginError" class="error" role="alert"></p></form>
+    <div class="login-card"><div class="eyebrow">AI BOOTCAMP</div><h2>Welcome to class</h2><p>Join a classroom, sign in as a teacher, or manage the platform.</p>
+      <div class="toggle" aria-label="Sign-in mode"><button id="studentTab" class="active">Student</button><button id="teacherTab">Teacher</button><button id="adminTab">Admin</button></div>
+      <form id="loginForm"><label for="name" id="nameLabel">Display name</label><input id="name" maxlength="60" required placeholder="Your name" autocomplete="nickname"><label id="credentialLabel" for="credential">Classroom code</label><input id="credential" required maxlength="160" placeholder="Enter the classroom code" autocomplete="off"><button class="primary" type="submit" id="loginButton">Join classroom</button><p id="loginError" class="error" role="alert"></p></form>
+      <button id="registerToggle" class="text-button" hidden>Create teacher account</button>
       <button id="demoButton" class="text-button">Try a local whiteboard demo</button>
-      <p class="login-foot">No student account or email required. Use a nickname.</p>
+      <p class="login-foot">Students do not need an account or email address.</p>
     </div>
   </div>
+</section>
+<section id="adminPanel" hidden>
+  <header class="topbar admin-topbar">
+    <div class="brand"><span class="logo">B<span></span></span><span>Bootcamp<span class="brand-sub">ADMINISTRATION</span></span></div>
+    <div class="top-spacer"></div>
+    <button id="adminRefresh" class="secondary">Refresh</button><button id="adminSignOut" class="secondary">Sign out</button>
+  </header>
+  <main class="admin-main">
+    <div class="admin-heading"><div><h1>Admin control panel</h1><p>Manage teacher access and clean up completed classrooms.</p></div></div>
+    <p id="adminStatus" role="status" class="admin-status"></p>
+    <div class="admin-grid">
+      <section class="admin-card">
+        <div class="admin-card-heading"><h2>Teachers <span id="teacherCount" class="count"></span></h2><input id="teacherSearch" type="search" placeholder="Search teachers" aria-label="Search teachers"></div>
+        <div id="adminTeachers" class="admin-list"></div>
+      </section>
+      <section class="admin-card">
+        <div class="admin-card-heading"><h2>Classrooms <span id="roomCount" class="count"></span></h2><input id="roomSearch" type="search" placeholder="Search classrooms" aria-label="Search classrooms"></div>
+        <div id="adminRooms" class="admin-list"></div>
+      </section>
+    </div>
+    <section id="adminRoomDetail" class="admin-card admin-detail" hidden>
+      <div class="admin-card-heading"><div><h2 id="adminRoomTitle">Classroom</h2><p id="adminRoomOwner" class="muted"></p></div><button id="adminDeleteRoom" class="secondary danger">Delete classroom</button></div>
+      <div class="admin-assign"><label for="assignTeacher">Assign classroom to</label><select id="assignTeacher"></select><button id="adminAssign" class="primary">Assign</button></div>
+      <h3>Whiteboards</h3><div id="adminBoards" class="admin-list"></div>
+    </section>
+  </main>
 </section>
 <section id="workspace" hidden>
 <header class="topbar">
