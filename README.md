@@ -1,99 +1,73 @@
-# AI Bootcamp Whiteboard
+# AI Bootcamp Whiteboard v1.1
 
-A simple classroom for teaching AI: a native Canvas whiteboard, shared class chat and lesson resources. No student account or email required. Teacher creates a classroom and shares its access code. Students join, view lesson boards, and send messages if enabled.
+A simple classroom workspace for teaching AI: a native Canvas whiteboard, shared class chat and lesson resources. No student account or email required. A teacher creates a classroom and shares its access code. Students join, view lesson boards and send messages if enabled.
 
-## What's included (v1.0)
+The live application uses Azure Static Web Apps managed Azure Functions and **MongoDB Atlas**. All classroom data, drawings, chat and attachments are stored in the dedicated `bootcamp_whiteboard` database.
 
-- Teacher-only whiteboard editing with pen, arrows, circles, rectangles, text, sticky notes, code blocks, image uploads, object selection/movement, undo/redo, pan/zoom, presentation mode, PNG and editable JSON export/import.
-- Multiple classrooms and named lesson boards; periodic saving and local draft recovery.
-- Student read-only board viewing and class chat (approximately 12-second foreground polling, not WebSockets).
-- Text messages, URLs, copyable code, teacher attachments (up to 5 MB), an older-message reader and teacher message removal.
-- Teacher password; signed, expiring session tokens; random classroom codes; server-enforced room membership and roles.
-- Local browser-only whiteboard demo, plus a separate local in-memory test server for testing the classroom flow without EasyDB. No shared data is saved to EasyDB in either demo.
-- No external frontend framework, CDN or JavaScript dependencies. Azure Functions v4 runs the backend. Node.js 22 is configured for managed APIs.
+## Features
 
-## Azure deployment (GitHub Actions)
+- Teacher-only editing with pen, rectangles, circles, arrows, text, sticky notes, code blocks, images, selection/movement, undo/redo, pan/zoom and presentation mode.
+- Multiple classrooms and named lesson boards, autosave, PNG and editable JSON import/export.
+- Student read-only viewing and shared chat; message moderation, teacher attachments up to 5 MB and older-message reader.
+- Teacher password and signed 12-hour sessions. Students use classroom codes, not accounts.
+- Browser-only demo and separate local mock classroom server, neither connected to the production database.
 
-1. Create an **Azure Static Web App** in the Azure portal, using the **Free** plan for a test/small bootcamp.
-2. Select **GitHub** as deployment source, authorize the repo, choose **HashimsGitHub / Bootcamp_WhiteBoard / main**, and select the **Custom** build preset.
-3. Configure:
-   - App location: `web`
-   - API location: `api`
-   - Output location: leave blank
-4. Create the resource. Azure generates a GitHub Actions workflow and its deployment configuration. Do not create a second deployment workflow.
-5. If editing the generated workflow, use the following values in the upload step under `with:` (keep the Azure-generated deployment token/identity settings):
-   ```yaml
-   app_location: "web"
-   api_location: "api"
-   output_location: ""
-   skip_app_build: true
-   skip_api_build: false
-   ```
-   The static frontend requires no build. The API must still be built to install Azure Functions.
-6. In the Static Web App, go to **Settings > Environment variables** (Production), and add:
-   | Name | Value |
-   |---|---|
-   | EASYDB_API_KEY | Your newly rotated EasyDB key |
-   | TEACHER_PASSWORD | Your own strong private teacher password, 12+ characters |
-   | SESSION_SECRET | A randomly generated secret, at least 32 characters; keep it stable |
-   
-   Generate a secret locally with: `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` .
-   Never put credentials into this public repository, frontend files, or GitHub workflow YAML. The server uses the fixed EasyDB API endpoint.
-7. Save the settings; verify the Actions run is green. Browse the Azure-generated HTTPS URL. Choose **Teacher**, enter your name and teacher password, create a classroom, copy the code, create a board and save a drawing. Open a private browser window and join as a student. Confirm the student sees the saved objects and can send messages. Test both text and file sharing. If API calls return HTTP 502 with EasyDB HTTP 403, verify your Cloudflare/API access policy for the Azure managed API rather than exposing the EasyDB key or weakening access globally.
+## Azure configuration (existing Static Web App)
 
-Official Azure docs:
-- https://learn.microsoft.com/azure/static-web-apps/add-api
-- https://learn.microsoft.com/azure/static-web-apps/build-configuration
-- https://learn.microsoft.com/azure/static-web-apps/application-settings
+Existing GitHub Actions deployment remains unchanged. In Azure Portal, open your Static Web App > Settings > Environment variables > Production:
 
-## EasyDB schema
+| Name | Value |
+|---|---|
+| MONGODB_URI | MongoDB Atlas connection URI from Connect > Drivers (server-side secret) |
+| MONGODB_DB | bootcamp_whiteboard (default if absent) |
+| TEACHER_PASSWORD | Existing private teacher password, 12+ characters |
+| SESSION_SECRET | Existing randomly generated session secret, at least 32 characters |
 
-The following three SQL tables have already been created by the setup script; **do not recreate or drop existing tables**. The API only accesses these fixed names.
+Remove the legacy database API key variable when the migration is verified. Do not commit any connection string, database password, teacher password, or session secret to the public repository.
 
-| Table | Purpose |
-| --- | --- |
-| bootcamp_wb_classrooms | ID, title, classroom code hash, teacher ID, student chat setting, timestamp |
-| bootcamp_wb_boards | Classroom ID, title, scene document pointer, revision, timestamp |
-| bootcamp_wb_messages | Auto-generated integer sequence, message UUID, classroom ID, sender, content, optional file metadata, timestamp |
+**Atlas:** Ensure the cluster is running; grant the dedicated database user `readWrite` access to `bootcamp_whiteboard`; allow the Azure API's outbound addresses in Atlas Network Access. Do not expose the database with broad network access if a narrower allowlist is available. Managed Azure Functions may use changing outbound IPs; check the hosting/networking capabilities and use approved egress rules. Use a unique strong credential, rotate it if shared, and encode reserved URI characters as MongoDB documents.
 
-The NoSQL collection `bootcamp_wb_scenes` is created on first save. Each successful scene write is published through a conditional SQL revision update; the previous unreferenced scene is then removed, so outdated versions are not intentionally retained. Cross-store writes are not atomic: interrupted saves can leave an unreferenced scene. The active revision remains associated with the SQL board row. EasyDB `azureSynced:false` is treated as failure to publish.
+On the first successful API connection MongoDB creates required collections/indexes automatically. No separate schema initialization script is required. Data stored in the previous backend is not migrated or deleted by this release. Export any old board JSON before switching and import it into a new board if needed.
 
-Files are stored in EasyDB Media with server-generated names prefixed by `bootcamp_wb_<classroom UUID>_` and downloaded through an authorized API. Deleting a chat message hides it and removes access through the app; it does not delete the underlying media object. Remove orphaned media via a separate reviewed administrative cleanup if needed.
+After GitHub Actions succeeds, hard-refresh the website, log in as teacher, create a new classroom and board, draw and save, then join from a private student window. Verify classroom chat, attachment download and persistence after reload. If an old session refers to a classroom that does not exist in the new database, sign out and log back in.
 
-The application does not grant access to other EasyDB tables, documents or media. This is logical isolation within the same tenant, not a separate tenant or separate scoped API key. If EasyDB adds per-application credentials, use one scoped to this application.
+For a new deployment: Free plan, GitHub source, `main`, custom build, app location `web`, API location `api`, output location blank. In generated workflow, `skip_app_build: true` and `skip_api_build: false`. Node 22 Azure managed Functions are configured.
+
+## MongoDB data model
+
+| Collection | Purpose |
+|---|---|
+| classrooms | Classroom ID, title, join-code hash, teacher and chat settings |
+| boards | Board metadata and authoritative scene revision pointer |
+| board_scenes | Current editable board snapshot |
+| messages | Chat, sender, sequence and optional attachment metadata |
+| attachments | Binary file contents (up to 5 MB) |
+| counters | Atomic sequence counter for ordered chat history |
+
+Indexes cover classroom IDs/codes, board IDs and classroom update time, message identifiers and classroom sequence. All queries use scoped filters; students cannot access other classrooms. Board saves use conditional revision updates. Previous unreferenced scene snapshots are removed after publishing, so this is not a full revision history. Failure between scene insert and pointer update can leave an orphan snapshot. Deleted chat attachments become inaccessible through the app; their binary objects are not automatically removed.
+
+One reusable MongoClient pool per Azure Functions process, maxPoolSize 8 per server in the MongoDB topology, minPoolSize 0, bounded connection and queue timeouts. Multiple function instances each have a pool. No direct database access from browser code. Application session uses the same-origin X-Bootcamp-Session header (Azure SWA may rewrite standard Authorization). No CORS change is needed.
 
 ## Local testing
 
-No npm install is needed for the in-memory local test server or backend unit tests (Node 22+):
-
+Run the mocked tests (Node 22+):
 ```bash
-node --test tests/core.test.js
+node --test tests/*.test.js
 node tests/local-server.js
 ```
+The test server runs on http://127.0.0.1:4173 and uses in-memory storage only. Its local teacher password is `local-demo-teacher`. Data resets when stopped. For the real API, install dependencies in `api` and use Azure Functions Core Tools with local environment settings (never commit local.settings.json). The frontend expects same-origin API paths.
 
-Open http://127.0.0.1:4173/ . Teacher password for this **local-only**, temporary, memory-backed server: `local-demo-teacher`. This server listens on loopback and is intentionally not deployed. All test server data resets on restart. The separate browser-only demo button persists demo objects in local browser storage.
+## Limits and considerations
 
-To test the deployed Azure Functions runtime using the real EasyDB tenant, configure local.settings.json (ignored by Git) and use Azure Functions Core Tools with a private test classroom:
-```bash
-cd api
-npm install
-func start
-```
-Use Azure Static Web Apps CLI for local proxying if desired. The frontend expects the same-origin path `/api/classroom/{action}`.
+- Atlas Free cluster has shared resources, storage and connection limits. Monitor database storage and active connections in Atlas. Images and file uploads count against storage.
+- Polls occur roughly every 12 seconds in visible tabs; the API caches board metadata and recent chat for five seconds per instance. Background polling pauses, and rate limits apply. Refresh/resume manually if needed.
+- Board scene limit: 800 KB and 1,500 objects, image files compressed before insertion. Attachment maximum 5 MB. Export JSON backups periodically.
+- Teacher edits, students view; simultaneous student drawing is not included.
+- Use a supervised classroom, nicknames and private room codes. No private messages. Pilot-level authentication and per-instance rate limiting are not comprehensive institutional identity or abuse-prevention controls.
+- Existing SESSION_SECRET must remain stable for classroom code and token validity.
+- Mock tests validate the adapter contract, permissions, revision saves, ordering, file retrieval and connection pooling. The production deployment still needs a smoke test with the actual Atlas connection and Azure network access.
 
-## Practical operating limits
-
-- Intended for a small, supervised class, with one teacher actively editing a board; simultaneous student editing is not included. Students can pan, zoom and download a board.
-- Chat and read-only board updates use polling rather than instant WebSockets. Polling pauses in hidden tabs and on EasyDB quota errors. Click Save after quota recovery or reload to resume. Use short teaching sessions; monitor EasyDB quota and SQL storage. For example, 20 foreground students refreshing every 12 seconds for one hour generate ~6,000 app poll requests, each potentially requiring multiple EasyDB reads; caching reduces some calls but is not guaranteed across Azure instances.
-- Each editable board scene capped at 800 KB; attachments capped at 5 MB and 1,500 scene objects. Split larger diagrams across boards. PNG is exported at up to 4,000 pixels on the longest edge.
-- Browser local drafts are best effort, not a guaranteed backup. Export JSON before browser resets, signing out with an unsaved scene, or rotating credentials. The server stores the current revision, not a full revision history.
-- Session tokens expire after 12 hours; no individual student registration. Keep class codes private, use nicknames, supervise student chat and avoid sharing sensitive student data. No public discovery or direct messaging. Teacher password and in-memory rate limits are suitable for a supervised pilot, not institutional identity management or a comprehensive abuse-prevention solution. For larger deployments use institutional auth, distributed throttling, moderation and formal retention controls.
-- Chat shows the latest 80 messages, with older pages available. Resources are shared through the chat rather than a separate file-management module.
-- Rotate the EasyDB key after setup. Keep SESSION_SECRET stable: rotating it invalidates active sessions and existing generated classroom codes. Existing boards remain; create new classrooms for student access after rotating that secret.
-
-## Validation
-
-The backend tests use an in-memory database and mock EasyDB HTTP responses; they exercise role boundaries, isolated classroom access, board saves/conflicts, chat, attachments, quota errors and durable-sync failures. The actual Azure/EasyDB integration still requires a deployment smoke test with the real service.
-
-### Azure session-header compatibility (v1.0.1)
-The frontend sends its signed application session in `X-Bootcamp-Session`; managed Functions can replace the standard Authorization header. The API authenticates only the dedicated session header. All frontend calls are same-origin, so no additional CORS setting is needed. EasyDB outbound bearer authentication is unchanged. Hard-refresh the app if an older script is cached after deployment.
+Official references:
+- https://www.mongodb.com/docs/atlas/security/ip-access-list/
+- https://www.mongodb.com/docs/drivers/node/current/connect/connection-options/connection-pools/
+- https://www.mongodb.com/docs/atlas/reference/free-shared-limitations/

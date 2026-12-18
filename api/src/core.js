@@ -1,12 +1,7 @@
 'use strict';
 const crypto = require('node:crypto');
-const T = Object.freeze({rooms:'bootcamp_wb_classrooms',boards:'bootcamp_wb_boards',messages:'bootcamp_wb_messages'});
-const COLLECTION = 'bootcamp_wb_scenes';
-const COLUMNS = {
-  [T.rooms]: ['id','title','join_code_hash','teacher_id','chat_enabled','created_at'],
-  [T.boards]: ['id','classroom_id','title','scene_doc_id','revision','updated_at'],
-  [T.messages]: ['sequence','message_id','classroom_id','sender_id','display_name','sender_role','kind','body','media_filename','attachment_name','attachment_content_type','created_at']
-};
+const T = Object.freeze({rooms:'classrooms',boards:'boards',messages:'messages'});
+const COLLECTION = 'board_scenes';
 const MAX_SCENE = 800_000, MAX_FILE = 5*1024*1024;
 class AppError extends Error { constructor(status,message){super(message);this.status=status;} }
 const fail=(status,message)=>{throw new AppError(status,message)};
@@ -30,28 +25,6 @@ function sceneValid(scene){
     if(o.type==='image'&&(typeof o.src!=='string'||!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(o.src)))fail(400,'Invalid image.');
   }
   return scene;
-}
-function makeEasyDB(key, fetcher=fetch){
-  if(!key)fail(503,'EasyDB API key is not configured.');
-  async function request(path,method='POST',data){
-    let resp;try{resp=await fetcher('https://easy-db.cloud/api/v1'+path,{method,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data),signal:AbortSignal.timeout(12000),redirect:'error'});}catch{fail(502,'Could not reach EasyDB. Check connectivity and security configuration.');}
-    if(resp.status===429)fail(429,'EasyDB quota reached. Automatic refresh is paused.');
-    if(!resp.ok)fail(502,'EasyDB returned HTTP '+resp.status+'. Check API key, table schema and Cloudflare settings.');
-    let result;try{result=await resp.json()}catch{fail(502,'Unexpected EasyDB response.');}
-    if(result?.success===false||result?.error)fail(502,'EasyDB rejected the operation.');
-    return result;
-  }
-  return {
-    async select(table,where={},options={}){const r=await request('/sql/select','POST',{table,columns:COLUMNS[table],where,limit:100,...options});if(!Array.isArray(r.rows))fail(502,'Invalid EasyDB row response.');return r.rows},
-    async insert(table,row){return request('/sql/insert','POST',{table,rows:[row]})},
-    async update(table,where,set){const r=await request('/sql/update','PUT',{table,where,set});if(typeof r.updated!=='number')fail(502,'EasyDB did not report updated rows.');return r.updated},
-    async remove(table,where){return request('/sql/delete','DELETE',{table,where})},
-    async getScene(docId){const r=await request('/find','POST',{collection:COLLECTION,id:docId});return r.documents?.[0]||r.document||null},
-    async putScene(docId,data){const r=await request('/insert','POST',{collection:COLLECTION,id:docId,data});if(r.azureSynced===false)fail(502,'EasyDB durable backup failed. Board was not published.');return r},
-    async removeScene(docId){return request('/delete','DELETE',{collection:COLLECTION,id:docId})},
-    async putMedia(filename,contentType,base64){return request('/media/upload','POST',{fileName:filename,contentType,base64Content:base64})},
-    async getMedia(filename){let r;try{r=await fetcher('https://easy-db.cloud/api/v1/media/download?filename='+encodeURIComponent(filename),{headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(12000),redirect:'error'});}catch{fail(502,'Media download failed.')}if(!r.ok)fail(r.status===429?429:502,'Media download failed.');const bytes=Buffer.from(await r.arrayBuffer());if(bytes.length>MAX_FILE)fail(413,'File exceeds the application limit.');return bytes},
-  };
 }
 // SWA's managed-function proxy can replace the standard Authorization header.
 // Only accept the application's own session header; never trust platform-injected bearer credentials.
@@ -155,7 +128,7 @@ function makeApp(db, config){
       if(!Number.isSafeInteger(body.revision)||Number(b.revision)!==body.revision)fail(409,'Board has changed in another tab. Export your backup and reload before saving.');
       const revision=body.revision+1,docId=id(),updated_at=now();
       await db.putScene(docId,{board_id:b.id,revision,objects,updated_at});
-      // Publish via a conditional SQL update, so competing saves cannot overwrite one another.
+      // Publish via a conditional MongoDB update, so competing saves cannot overwrite one another.
       const changed=await db.update(T.boards,{id:b.id,classroom_id:roomId,revision:body.revision},{revision,scene_doc_id:docId,updated_at});
       if(changed!==1){await db.removeScene(docId).catch(()=>{});fail(409,'Board changed while saving. Export your backup and reload.');}
       invalidate(roomId);
@@ -192,4 +165,4 @@ function makeApp(db, config){
     fail(404,'Unknown operation.');
   }
 }
-module.exports={makeApp,makeEasyDB,AppError,T,COLLECTION,MAX_SCENE,MAX_FILE,sceneValid,sessionAuthorization};
+module.exports={makeApp,AppError,T,COLLECTION,MAX_SCENE,MAX_FILE,sceneValid,sessionAuthorization};

@@ -1,14 +1,23 @@
 'use strict';
 const {app}=require('@azure/functions');
-const {makeApp,makeEasyDB,sessionAuthorization}=require('./core');
-let handler;
+const {makeApp,sessionAuthorization}=require('./core');
+const {connectMongo}=require('./mongo');
+let handlerPromise;
+function getHandler(){
+  if(!handlerPromise){
+    handlerPromise=connectMongo(process.env.MONGODB_URI,process.env.MONGODB_DB||'bootcamp_whiteboard')
+      .then(db=>makeApp(db,{secret:process.env.SESSION_SECRET,password:process.env.TEACHER_PASSWORD}))
+      .catch(err=>{handlerPromise=null;throw err});
+  }
+  return handlerPromise;
+}
 app.http('classroom',{
   route:'classroom/{action}',methods:['POST'],authLevel:'anonymous',
   handler:async(request,context)=>{
     const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
     try{
       if(request.params.action==='health')return {jsonBody:{ok:true},headers};
-      handler ||= makeApp(makeEasyDB(process.env.EASYDB_API_KEY),{secret:process.env.SESSION_SECRET,password:process.env.TEACHER_PASSWORD});
+      const handler=await getHandler();
       const length=Number(request.headers.get('content-length')||0);
       if(length>8*1024*1024)return {status:413,jsonBody:{error:'Request is too large.'},headers};
       let body;try{body=await request.json()}catch{return {status:400,jsonBody:{error:'Invalid JSON.'},headers}}

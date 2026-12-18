@@ -6,7 +6,7 @@ const localDemo=()=>{try{return JSON.parse(localStorage.getItem('bootcamp_demo_v
 let demoData,toastTimer;
 function toast(text){$('toast').textContent=text;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,5500)}
 function sync(text,kind=''){ $('syncText').textContent=text;$('syncLabel').className='sync-label '+kind;$('boardStatus').textContent=text; }
-function fail(e){toast(e.message||'Something went wrong.');if(e.status===429){state.paused=true;clearTimeout(state.pollTimer);sync('Quota reached — refresh paused','error-state')}else if(e.status===401&&state.user&&!state.demo){toast('Session expired. Export any unsaved board before signing in again.');sync('Session expired','error-state')}else sync(e.message||'Request failed','error-state')}
+function fail(e){toast(e.message||'Something went wrong.');if(e.status===429){state.paused=true;clearTimeout(state.pollTimer);sync('Request limit reached — refresh paused','error-state')}else if(e.status===401&&state.user&&!state.demo){toast('Session expired. Export any unsaved board before signing in again.');sync('Session expired','error-state')}else sync(e.message||'Request failed','error-state')}
 const teacher=()=>state.user?.role==='teacher';
 const editable=()=>teacher()&&!!state.current&&!state.switching;
 const board=new Whiteboard($('canvas'),()=>markDirty(),editable);
@@ -93,7 +93,7 @@ async function saveNow(){
   const current=state.current.id,gen=state.generation,objects=board.clone(),revision=state.revision,roomId=state.room.id;
   if(new Blob([JSON.stringify(objects)]).size>800000){sync('Board exceeds 800 KB — export JSON','error-state');throw Error('Board is too large to save. Export JSON and split content into smaller boards.')}
   sync('Saving…','warn');
-  state.saving=(async()=>{try{const r=await api('save',{roomId,boardId:current,objects,revision});if(state.current?.id!==current)return;state.current=r.board;state.revision=r.board.revision;state.dirty=state.generation!==gen;if(!state.demo){try{if(!state.dirty)localStorage.removeItem(draftKey());else localStorage.setItem(draftKey(),JSON.stringify({revision:state.revision,objects:board.objects}))}catch{}}sync(state.dirty?'Unsaved changes':state.demo?'Saved locally':'Saved to EasyDB',state.dirty?'warn':'');}
+  state.saving=(async()=>{try{const r=await api('save',{roomId,boardId:current,objects,revision});if(state.current?.id!==current)return;state.current=r.board;state.revision=r.board.revision;state.dirty=state.generation!==gen;if(!state.demo){try{if(!state.dirty)localStorage.removeItem(draftKey());else localStorage.setItem(draftKey(),JSON.stringify({revision:state.revision,objects:board.objects}))}catch{}}sync(state.dirty?'Unsaved changes':state.demo?'Saved locally':'Saved to MongoDB',state.dirty?'warn':'');}
     catch(e){state.dirty=true;sync(e.status===409?'Save conflict — export JSON':'Save failed — export or retry','error-state');throw e}finally{state.saving=null}})();
   await state.saving;if(state.dirty&&!state.paused)state.saveTimer=setTimeout(()=>saveNow().catch(fail),2500)
 }
