@@ -36,7 +36,10 @@ const scrypt=(password,salt)=>new Promise((resolve,reject)=>crypto.scrypt(passwo
 function teacherName(value){const name=string(value,60,'teacher name').normalize('NFKC').trim();if(name.length<3||name.length>60||/[\p{Cc}\p{Cf}]/u.test(name))fail(400,'Teacher name must be 3–60 characters.');return {name,name_key:name.toLowerCase()};}
 function newPassword(value){if(typeof value!=='string'||value.length<12||value.length>160||!value.trim())fail(400,'Password must be 12–160 characters.');return value}
 async function credentials(password){const salt=crypto.randomBytes(16).toString('hex');return {salt,password_hash:await scrypt(newPassword(password),salt),session_version:id()}}
-const teacherView=t=>({id:t.id,name:t.name,active:t.active===true,created_at:t.created_at});
+// A record without an explicit approval is not an approved account.
+const approvalState=t=>t.approval_status===undefined?'pending':t.approval_status;
+const approved=t=>approvalState(t)==='approved';
+const teacherView=t=>({id:t.id,name:t.name,active:t.active===true&&approved(t),approval_status:approvalState(t),created_at:t.created_at});
 function makeApp(db, config){
   const {secret,adminPassword}=config;
   if(typeof secret!=='string'||secret.length<32)fail(503,'Configure SESSION_SECRET (32+ characters).');
@@ -54,7 +57,7 @@ function makeApp(db, config){
     if(user.role==='teacher'){
       if(!uuid(user.sub))fail(401,'Register an individual teacher account and sign in again.');
       const [t]=await db.select(T.teachers,{id:user.sub},{limit:1});
-      if(!t||!t.active||t.session_version!==user.version)fail(401,'Teacher session expired or account disabled.');
+      if(!t||!t.active||!approved(t)||t.session_version!==user.version)fail(401,'Teacher session expired or account disabled.');
       user.name=t.name;
     }
     if(user.role==='admin'&&(!adminEnabled||user.version!==adminVersion))fail(401,'Administrator session expired.');
@@ -103,9 +106,9 @@ function makeApp(db, config){
       rate(ip,'register',20,3600000);
       const identity=teacherName(body.name);if(['admin','administrator'].includes(identity.name_key))fail(400,'Choose a different teacher name.');
       if((await db.select(T.teachers,{name_key:identity.name_key},{limit:1})).length)fail(409,'That teacher name is already registered.');
-      const t={id:id(),...identity,...await credentials(body.password),active:true,created_at:now()};
+      const t={id:id(),...identity,...await credentials(body.password),active:false,approval_status:'pending',created_at:now()};
       await db.insert(T.teachers,t);
-      const u={role:'teacher',sub:t.id,name:t.name,version:t.session_version};return {token:token(u),user:u};
+      return {status:'pending',name:t.name,message:'Registration submitted. Your teacher account is awaiting administrator approval.'};
     }
     if(action==='login'){
       rate(ip,'login',8);
@@ -113,7 +116,10 @@ function makeApp(db, config){
       if(typeof password!=='string'||password.length>160)fail(401,'Incorrect teacher name or password.');
       const [t]=await db.select(T.teachers,{name_key:identity.name_key},{limit:1});
       const hash=await scrypt(password,t?.salt||'00000000000000000000000000000000');
-      if(!t||!t.active||!safeEqual(hash,t.password_hash))fail(401,'Incorrect teacher name or password, or account disabled.');
+      if(!t||!safeEqual(hash,t.password_hash))fail(401,'Incorrect teacher name or password.');
+      if(approvalState(t)==='pending')fail(403,'Your teacher account is awaiting administrator approval.');
+      if(!approved(t))fail(403,'Your teacher account has not been approved. Contact the administrator.');
+      if(!t.active)fail(403,'Your teacher account is disabled. Contact the administrator.');
       const u={role:'teacher',sub:t.id,name:t.name,version:t.session_version};return {token:token(u),user:u};
     }
     if(action==='admin-login'){
@@ -131,14 +137,31 @@ function makeApp(db, config){
     const u=await authenticate(auth);
     if(action.startsWith('admin-')){
       admin(u);
+      if(action==='admin-pending')return {pendingCount:await db.count(T.teachers,{approval_status:'pending'})};
       if(action==='admin-overview'){
-        const [users,rooms]=await Promise.all([db.select(T.teachers,{}, {orderBy:'created_at',order:'desc',limit:1000}),db.select(T.rooms,{}, {orderBy:'created_at',order:'desc',limit:1000})]);
-        return {teachers:users.map(teacherView),rooms:rooms.map(r=>({id:r.id,title:r.title,teacher_id:r.teacher_id,created_at:r.created_at,deleting:!!r.deleting})),limited:users.length===1000||rooms.length===1000};
+        const [pending,other,rooms,pendingCount]=await Promise.all([
+          db.select(T.teachers,{approval_status:'pending'},{orderBy:'created_at',order:'desc',limit:1000}),
+          db.select(T.teachers,{approval_status:{ne:'pending'}},{orderBy:'created_at',order:'desc',limit:1000}),
+          db.select(T.rooms,{}, {orderBy:'created_at',order:'desc',limit:1000}),
+          db.count(T.teachers,{approval_status:'pending'})
+        ]);
+        const users=[...pending,...other].slice(0,1000);
+        return {teachers:users.map(teacherView),rooms:rooms.map(r=>({id:r.id,title:r.title,teacher_id:r.teacher_id,created_at:r.created_at,deleting:!!r.deleting})),pendingCount,limited:pending.length+other.length>=1000||rooms.length===1000};
       }
-      if(['admin-teacher-status','admin-reset-password','admin-delete-teacher'].includes(action)){
+      if(['admin-approve-teacher','admin-reject-teacher','admin-teacher-status','admin-reset-password','admin-delete-teacher'].includes(action)){
         const teacherId=checkedId(body.teacherId),[t]=await db.select(T.teachers,{id:teacherId},{limit:1});
         if(!t)fail(404,'Teacher not found.');
+        if(action==='admin-approve-teacher'||action==='admin-reject-teacher'){
+          const accept=action==='admin-approve-teacher',current=approvalState(t);
+          if(current!=='pending'&&!(accept&&current==='rejected'))fail(409,'This application has already been reviewed. Refresh the control panel.');
+          const changed=await db.update(T.teachers,{id:teacherId,approval_status:current},{
+            approval_status:accept?'approved':'rejected',active:accept,reviewed_at:now(),session_version:id()
+          });
+          if(changed!==1)fail(409,'This application has already been reviewed. Refresh the control panel.');
+          return {ok:true};
+        }
         if(action==='admin-teacher-status'){
+          if(!approved(t))fail(409,'Review this teacher application before enabling the account.');
           if(typeof body.active!=='boolean')fail(400,'Invalid account status.');
           await db.update(T.teachers,{id:teacherId},{active:body.active,session_version:id()});return {ok:true};
         }
@@ -156,7 +179,7 @@ function makeApp(db, config){
       if(action==='admin-assign-class'){
         if(r.deleting)fail(409,'Classroom cleanup is in progress.');
         const teacherId=checkedId(body.teacherId),[t]=await db.select(T.teachers,{id:teacherId},{limit:1});
-        if(!t||!t.active)fail(400,'Choose an active teacher.');
+        if(!t||!t.active||!approved(t))fail(400,'Choose an approved, active teacher.');
         await db.update(T.rooms,{id:roomId},{teacher_id:teacherId});invalidate(roomId);return {ok:true};
       }
       if(action==='admin-delete-class'){

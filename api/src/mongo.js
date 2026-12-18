@@ -25,6 +25,7 @@ function makeMongoAdapter(db){
     }
   }
   return {
+    async count(table,where={}){return operation(()=>collection(table).countDocuments(mongoFilter(where)))},
     async select(table,where={},options={}){return operation(async()=>{
       let cursor=collection(table).find(mongoFilter(where),{projection:{_id:0}});
       if(options.orderBy)cursor=cursor.sort({[options.orderBy]:options.order==='desc'?-1:1});
@@ -81,11 +82,14 @@ function makeMongoAdapter(db){
   };
 }
 async function ensureIndexes(db){
+  // Version 2.0 allowed open registration. Move previously unreviewed accounts into the
+  // approval queue without deleting account credentials, classroom ownership, or content.
+  await db.collection(T.teachers).updateMany({approval_status:{$exists:false}},{$set:{approval_status:'pending',active:false}});
   await Promise.all([
     db.collection(T.rooms).createIndexes([{key:{id:1},unique:true},{key:{join_code_hash:1},unique:true},{key:{created_at:-1}},{key:{teacher_id:1,created_at:-1}}]),
     db.collection(T.boards).createIndexes([{key:{id:1},unique:true},{key:{classroom_id:1,updated_at:-1}}]),
     db.collection(T.messages).createIndexes([{key:{message_id:1},unique:true},{key:{sequence:1},unique:true},{key:{classroom_id:1,sequence:-1}}]),
-    db.collection(T.teachers).createIndexes([{key:{id:1},unique:true},{key:{name_key:1},unique:true},{key:{created_at:-1}}]),
+    db.collection(T.teachers).createIndexes([{key:{id:1},unique:true},{key:{name_key:1},unique:true},{key:{created_at:-1}},{key:{approval_status:1,created_at:-1}}]),
     db.collection(NAMES.scenes).createIndexes([{key:{board_id:1}},{key:{classroom_id:1}}])
   ]);
 }

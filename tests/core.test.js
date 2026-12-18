@@ -3,9 +3,16 @@ const {test}=require('node:test');const assert=require('node:assert/strict');con
 const {makeApp,T}=require('../api/src/core');const {memoryDB}=require('./memory-db');
 const PASSWORD='demo-test-password-123',SECRET='test-only-secret-long-enough-not-for-production';
 const obj=()=>({id:randomUUID(),type:'rect',x:20,y:30,w:200,h:100,stroke:4,color:'#263650'});
+async function approvedTeacher(call,name,password=PASSWORD){
+  const result=await call('register',{name,password});assert.equal(result.status,'pending');assert.equal(result.token,undefined);
+  const {token:admin}=await call('admin-login',{password:PASSWORD});
+  const {teachers}=await call('admin-overview',{},admin);
+  const t=teachers.find(x=>x.name===name);await call('admin-approve-teacher',{teacherId:t.id},admin);
+  return call('login',{name,password});
+}
 test('teacher creates classroom, student joins, boards save with revision CAS, chat and isolated attachments',async()=>{
   const db=memoryDB(),h=makeApp(db,{adminPassword:PASSWORD,secret:SECRET});const req=(action,body,t)=>h(action,body,t?'Bearer '+t:'','test');
-  await req('register',{name:'Teacher',password:PASSWORD});
+  await approvedTeacher(req,'Teacher');
   await assert.rejects(req('login',{name:'Teacher',password:'wrong'}),e=>e.status===401);
   const {token:t}=await req('login',{name:'Teacher',password:PASSWORD});const {room:r}=await req('create',{title:'Day 1'},t);
   const {token:s,room:sr}=await req('join',{name:'Student',code:r.code});assert.equal(sr.code,undefined);
@@ -29,7 +36,7 @@ test('teacher creates classroom, student joins, boards save with revision CAS, c
  test('SWA session header ignores platform Authorization and uses only app session',async()=>{
  const {sessionAuthorization}=require('../api/src/core');
  const db=memoryDB(),h=makeApp(db,{adminPassword:PASSWORD,secret:SECRET});
- const {token}=await h('register',{name:'Teacher',password:PASSWORD},'','test');
+ const {token}=await approvedTeacher((op,body,t)=>h(op,body,t?'Bearer '+t:'','test'),'Teacher');
  const headers=new Headers({'authorization':'Bearer azure-platform-token','x-bootcamp-session':token});
  assert.equal(sessionAuthorization(headers),'Bearer '+token);
  assert.deepEqual(await h('classes',{},sessionAuthorization(headers)),{rooms:[]});
@@ -43,8 +50,8 @@ test('individual teacher registration, ownership isolation and administrator acc
   const db=memoryDB(),h=makeApp(db,{adminPassword:PASSWORD,secret:SECRET}),call=(op,body,t)=>h(op,body,t?'Bearer '+t:'','accounts-test');
   const legacy={id:randomUUID(),teacher_id:'teacher',title:'Legacy lesson',created_at:new Date().toISOString(),chat_enabled:1};
   await db.insert(T.rooms,legacy);
-  const alice=await call('register',{name:'Alice Teacher',password:PASSWORD});
-  const bob=await call('register',{name:'Bob Teacher',password:PASSWORD});
+  const alice=await approvedTeacher(call,'Alice Teacher');
+  const bob=await approvedTeacher(call,'Bob Teacher');
   assert.notEqual(alice.user.sub,bob.user.sub);
   await assert.rejects(call('register',{name:'  ALICE TEACHER ',password:PASSWORD}),e=>e.status===409);
   await assert.rejects(call('register',{name:'Administrator',password:PASSWORD}),e=>e.status===400);
@@ -73,7 +80,7 @@ test('individual teacher registration, ownership isolation and administrator acc
   assert.equal((await call('board',{roomId:r.id,boardId:b.id},s)).objects.length,1);
   await call('admin-teacher-status',{teacherId:bob.user.sub,active:false},a);
   await assert.rejects(call('classes',{},bob.token),e=>e.status===401);
-  await assert.rejects(call('login',{name:'Bob Teacher',password:PASSWORD}),e=>e.status===401);
+  await assert.rejects(call('login',{name:'Bob Teacher',password:PASSWORD}),e=>e.status===403);
   await call('admin-teacher-status',{teacherId:bob.user.sub,active:true},a);
   await call('admin-reset-password',{teacherId:bob.user.sub,password:'Brand-new-password-456'},a);
   await assert.rejects(call('login',{name:'Bob Teacher',password:PASSWORD}),e=>e.status===401);
@@ -96,5 +103,31 @@ test('teacher registration works even before administrator password is configure
   const h=makeApp(memoryDB(),{secret:SECRET});
   await assert.rejects(h('admin-login',{password:PASSWORD}),e=>e.status===503);
   const t=await h('register',{name:'New teacher',password:PASSWORD});
-  assert.equal(t.user.role,'teacher');
+  assert.equal(t.status,'pending');assert.equal(t.token,undefined);
+});
+
+
+test('pending and rejected applications cannot authenticate, assign classes or bypass approval',async()=>{
+  const db=memoryDB(),h=makeApp(db,{adminPassword:PASSWORD,secret:SECRET}),call=(op,body,t)=>h(op,body,t?'Bearer '+t:'','approval-test');
+  const signup=await call('register',{name:'Applicant One',password:PASSWORD});assert.equal(signup.status,'pending');assert.equal(signup.token,undefined);
+  const {token:a}=await call('admin-login',{password:PASSWORD});
+  const pending=(await call('admin-overview',{},a)).teachers[0];assert.equal(pending.approval_status,'pending');assert.equal(pending.active,false);
+  assert.equal((await call('admin-pending',{},a)).pendingCount,1);
+  await assert.rejects(call('admin-pending',{}),e=>e.status===401);
+  await assert.rejects(call('login',{name:'Applicant One',password:PASSWORD}),e=>e.status===403&&/awaiting/.test(e.message));
+  await assert.rejects(call('login',{name:'Applicant One',password:'wrong'}),e=>e.status===401);
+  await assert.rejects(call('admin-teacher-status',{teacherId:pending.id,active:true},a),e=>e.status===409);
+  const legacy={id:randomUUID(),teacher_id:'teacher',title:'Legacy',created_at:new Date().toISOString()};await db.insert(T.rooms,legacy);
+  await assert.rejects(call('admin-assign-class',{roomId:legacy.id,teacherId:pending.id},a),e=>e.status===400);
+  await call('admin-reject-teacher',{teacherId:pending.id},a);
+  assert.equal((await call('admin-pending',{},a)).pendingCount,0);
+  await assert.rejects(call('login',{name:'Applicant One',password:PASSWORD}),e=>e.status===403);
+  await call('admin-approve-teacher',{teacherId:pending.id},a);
+  const teacher=await call('login',{name:'Applicant One',password:PASSWORD});
+  assert.equal(teacher.user.role,'teacher');await call('create',{title:'Approved classroom'},teacher.token);
+  await assert.rejects(call('admin-reject-teacher',{teacherId:pending.id},a),e=>e.status===409);
+  await assert.rejects(call('admin-pending',{},teacher.token),e=>e.status===403);
+  // An existing signed session is still denied if the account loses explicit approval.
+  await db.update(T.teachers,{id:pending.id},{approval_status:'pending'});
+  await assert.rejects(call('classes',{},teacher.token),e=>e.status===401);
 });

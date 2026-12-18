@@ -19,9 +19,9 @@ function frontend(origin='https://whiteboard.example',hash=''){
     return elements.get(id);
   };
   const ctx=vm.createContext({
-    URL,URLSearchParams,location:{origin,hash},Whiteboard:class{},
+    setInterval:()=>1,clearInterval:()=>{},URL,URLSearchParams,location:{origin,hash},Whiteboard:class{},
     Option:class{constructor(text,value){this.textContent=text;this.value=value}},document:{createElement:()=>({childNodes:[],append(...nodes){this.childNodes.push(...nodes)}}),getElementById:el,querySelector:()=>[...elements.values()].find(e=>e.open),querySelectorAll:()=>[],addEventListener(){}},
-    window:{addEventListener(){}},sessionStorage:{getItem:()=>null},navigator:{clipboard:{writeText:async value=>{ctx.copied=value}}},
+    window:{addEventListener(){}},sessionStorage:{getItem:()=>null,removeItem(){},setItem(){throw Error('unexpected session creation')}},navigator:{clipboard:{writeText:async value=>{ctx.copied=value}}},
   });
   vm.runInContext(qr,ctx);vm.runInContext(app,ctx);
   return {el,ctx,run:code=>vm.runInContext(code,ctx)};
@@ -62,9 +62,28 @@ test('login switches between student, registered teacher and administrator',()=>
 
 test('administrator overview renders users, legacy classrooms and selected classroom boards',async()=>{
   const {el,ctx,run}=frontend();
-  ctx.fetch=async path=>({ok:true,json:async()=>path.endsWith('admin-overview')?{teachers:[{id:'t',name:'Teacher A',active:true}],rooms:[{id:'r',title:'Legacy classroom',teacher_id:'teacher'}]}:{boards:[{id:'b',title:'Lesson 1',revision:2}]}});
+  ctx.fetch=async path=>({ok:true,json:async()=>path.endsWith('admin-overview')?{teachers:[{id:'t',name:'Teacher A',active:true,approval_status:'approved'}],rooms:[{id:'r',title:'Legacy classroom',teacher_id:'teacher'}]}:{boards:[{id:'b',title:'Lesson 1',revision:2}]}});
   run("state.user={role:'admin'};state.token='test-token'");
   await run('enter()');assert.equal(el('adminPanel').hidden,false);assert.equal(el('workspace').hidden,true);
   assert.equal(el('adminTeachers').childNodes.length,1);assert.equal(el('adminRooms').childNodes.length,1);
   await run("selectAdminRoom('r')");assert.equal(el('adminRoomDetail').hidden,false);assert.equal(el('adminRoomTitle').textContent,'Legacy classroom');assert.equal(el('adminBoards').childNodes.length,1);
+});
+
+test('teacher registration displays approval feedback without storing a session',async()=>{
+  const {el,ctx,run}=frontend();
+  ctx.fetch=async()=>({ok:true,json:async()=>({status:'pending',message:'Awaiting administrator approval.'})});
+  run("showMode('register')");el('name').value='Applicant';el('credential').value='example-password';
+  await el('loginForm').onsubmit({preventDefault(){}});
+  assert.equal(run('state.mode'),'teacher');assert.equal(run('state.token'),'');assert.equal(el('loginNotice').hidden,false);assert.match(el('loginNotice').textContent,/approval/);
+});
+
+test('pending approval notification and list provide explicit approve/reject actions',async()=>{
+  const {el,ctx,run}=frontend();
+  ctx.fetch=async()=>({ok:true,json:async()=>({teachers:[{id:'p',name:'Applicant',approval_status:'pending',active:false},{id:'a',name:'Teacher',approval_status:'approved',active:true}],rooms:[],pendingCount:1})});
+  run("state.user={role:'admin'};state.token='test-token'");await run('enter()');
+  assert.equal(el('pendingCount').textContent,1);
+  await el('pendingApprovals').onclick();
+  assert.equal(el('teacherListTitle').textContent,'Pending teachers');assert.equal(el('adminTeachers').childNodes.length,1);
+  const buttons=el('adminTeachers').childNodes[0].childNodes[1].childNodes;
+  assert.deepEqual(buttons.map(b=>b.textContent),['Approve','Reject']);
 });

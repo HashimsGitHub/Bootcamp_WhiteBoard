@@ -5,19 +5,21 @@ const {makeMongoAdapter,connectMongo,mongoFilter,NAMES}=require('../api/src/mong
 const clone=o=>structuredClone(o);
 function mockMongo(){
   const data=new Map(),indexes=[];
-  const matches=(r,f)=>Object.entries(f).every(([k,v])=>v instanceof RegExp?v.test(r[k]):v&&typeof v==='object'?'$lt'in v?r[k]<v.$lt:'$ne'in v?r[k]!==v.$ne:'$in'in v?v.$in.includes(r[k]):false:r[k]===v);
+  const matches=(r,f)=>Object.entries(f).every(([k,v])=>v instanceof RegExp?v.test(r[k]):v&&typeof v==='object'?'$lt'in v?r[k]<v.$lt:'$ne'in v?r[k]!==v.$ne:'$in'in v?v.$in.includes(r[k]):'$exists'in v?(k in r)===v.$exists:false:r[k]===v);
   const clean=(r,opts)=>{if(!r)return null;const x={...r};if(opts?.projection?._id===0)delete x._id;return x};
   function collection(name){
     if(!data.has(name))data.set(name,[]);
     const rows=data.get(name);
     return {
       createIndexes:async defs=>{indexes.push({name,defs})},
+      async countDocuments(f){return rows.filter(r=>matches(r,f)).length},
       find(f,opts){let out=rows.filter(r=>matches(r,f)).map(r=>clean(r,opts));return {
         sort(keys){const [k,d]=Object.entries(keys)[0];out.sort((a,b)=>(a[k]>b[k]?1:a[k]<b[k]?-1:0)*d);return this},
         limit(n){out=out.slice(0,n);return this},async toArray(){return out}
       }},
       async findOne(f,opts){return clean(rows.find(r=>matches(r,f)),opts)},
       async insertOne(doc){rows.push({...doc});return {acknowledged:true}},
+      async updateMany(f,update){let n=0;for(const r of rows)if(matches(r,f)){Object.assign(r,update.$set);n++}return {matchedCount:n}},
       async updateOne(f,update){const doc=rows.find(r=>matches(r,f));if(doc)Object.assign(doc,update.$set);return {matchedCount:doc?1:0}},
       async deleteMany(f){let n=0;for(let i=rows.length-1;i>=0;i--)if(matches(rows[i],f)){rows.splice(i,1);n++}return {deletedCount:n}},
       async deleteOne(f){const i=rows.findIndex(r=>matches(r,f));if(i>=0)rows.splice(i,1);return {deletedCount:i>=0?1:0}},
@@ -30,7 +32,11 @@ test('Mongo adapter: scoped classroom, board revision and ordered chat/media wor
   const mock=mockMongo(),store=makeMongoAdapter(mock);
   const password='test-password-strong',secret='test-session-secret-that-is-long-enough';
   const h=makeApp(store,{adminPassword:password,secret}),call=(op,body,t)=>h(op,body,t?'Bearer '+t:'','unit-test');
-  const {token:t}=await call('register',{name:'Teacher',password});
+  await call('register',{name:'Teacher',password});
+  const {token:a}=await call('admin-login',{password});
+  const applications=await call('admin-overview',{},a);assert.equal(applications.pendingCount,1);
+  await call('admin-approve-teacher',{teacherId:applications.teachers[0].id},a);
+  const {token:t}=await call('login',{name:'Teacher',password});
   const {room:r}=await call('create',{title:'Intro to AI'},t);
   const {token:s}=await call('join',{name:'Student',code:r.code});
   const {board:b}=await call('create-board',{roomId:r.id,title:'Lesson 1'},t);
@@ -63,8 +69,11 @@ test('Mongo connection configuration reuses pool, creates dedicated indexes, hid
     async close(){}
   }
   await assert.rejects(connectMongo('', 'bootcamp_whiteboard',FakeClient),e=>e.status===503);
+  await mock.collection(T.teachers).insertOne({id:'legacy',active:true});
+  await mock.collection(T.teachers).insertOne({id:'reviewed',active:true,approval_status:'approved'});
   const [a,b]=await Promise.all([connectMongo('mongodb+srv://example.invalid/','bootcamp_whiteboard',FakeClient),connectMongo('mongodb+srv://example.invalid/','bootcamp_whiteboard',FakeClient)]);
   assert.equal(a,b);assert.equal(created,1);assert.equal(connected,1);assert.equal(mock.indexes.length,5);
+  const teachers=mock.data.get(T.teachers);assert.equal(teachers[0].approval_status,'pending');assert.equal(teachers[0].active,false);assert.equal(teachers[1].active,true);
 });
 test('Mongo cleanup deletes only the selected classroom and legacy/orphan attachments',async()=>{
   const mock=mockMongo(),store=makeMongoAdapter(mock),{randomUUID}=require('node:crypto');

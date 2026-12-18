@@ -1,4 +1,4 @@
-# AI Bootcamp Whiteboard v2.0
+# AI Bootcamp Whiteboard v2.1
 
 A simple classroom workspace for teaching AI: a native Canvas whiteboard, shared class chat and lesson resources. No student account or email required. A teacher creates a classroom and shares its access code. Students join, view lesson boards and send messages if enabled.
 
@@ -14,12 +14,12 @@ The live application uses Azure Static Web Apps managed Azure Functions and **Mo
 
 ## User accounts and administrator control
 
-- Teacher: choose **Teacher → Create teacher account**, enter a unique teacher name and a password (12–160 characters). Registration is open; no email or invitation is required. Each teacher sees and manages only classrooms assigned to that account.
+- Teacher: choose **Teacher → Create teacher account**, enter a unique teacher name and a password (12–160 characters). Anyone may submit an application, but no teacher session is issued until the administrator approves it. Before approval, teacher sign-in and classroom creation are blocked. Each approved teacher sees and manages only classrooms assigned to that account.
 - Student: continue to join with class code or QR and a display name. Students are temporary session identities, not registered accounts.
-- Administrator: choose **Admin** and enter the password configured in Azure as `ADMIN_PASSWORD`. The administrator is not a database user account. The control panel lists teachers and classrooms, supports disabling/re-enabling teachers, resetting passwords, deleting accounts after their classrooms are removed/reassigned, transferring classroom ownership, exporting boards to JSON and permanently deleting boards or classrooms. Classroom deletion removes saved scenes, messages and attachments. A disabled teacher's existing students can still access a classroom until it is deleted.
-- For upgrades, the previous shared teacher login is retired. Existing classrooms with the legacy owner remain intact; use the admin panel to assign them to a newly registered teacher. Previous teacher sessions must sign in again. Preserve `SESSION_SECRET` so classroom codes remain valid.
+- Administrator: choose **Admin** and enter the password configured in Azure as `ADMIN_PASSWORD`. The administrator is not a database user account. The control panel shows a Pending approvals notification with a count refreshed every 30 seconds while the administrator panel is visible. Select it to review, approve or reject applicants. A rejected applicant cannot sign in; the administrator may reconsider the application. The control panel also lists teachers and classrooms, supports disabling/re-enabling teachers, resetting passwords, deleting accounts after their classrooms are removed/reassigned, transferring classroom ownership, exporting boards to JSON and permanently deleting boards or classrooms. Classroom deletion removes saved scenes, messages and attachments. A disabled teacher's existing students can still access a classroom until it is deleted.
+- For upgrades, the previous shared teacher login is retired. Existing classrooms with the legacy owner remain intact; use the admin panel to assign them to a newly registered teacher. Any teacher account registered before v2.1 without an explicit approval is moved to the pending queue, with all classroom data preserved. Approve known teachers in the admin panel before they can sign in again. Preserve `SESSION_SECRET` so classroom codes remain valid.
 - Remove the obsolete `TEACHER_PASSWORD` setting after deployment. Admin access is unavailable until `ADMIN_PASSWORD` is set; teacher registration and student joining do not require this setting.
-- Deletion is permanent. Close the class first and export required board backups before cleanup. Cleanup is scoped and retryable but not a multi-document transaction; rare interrupted writes may leave orphaned records. Admin lists show up to 1,000 records per list. For public institutional use, consider verified identities, registration approval and stronger shared rate limiting.
+- Deletion is permanent. Close the class first and export required board backups before cleanup. Cleanup is scoped and retryable but not a multi-document transaction; rare interrupted writes may leave orphaned records. Admin lists show up to 1,000 records per list. For public institutional use, consider verified identities, invitation-only applications and stronger shared rate limiting.
 
 ## Classroom invites
 
@@ -50,7 +50,7 @@ For a new deployment: Free plan, GitHub source, `main`, custom build, app locati
 
 | Collection | Purpose |
 |---|---|
-| teachers | Individual teacher identities, salted password hashes, access status and session version |
+| teachers | Individual teacher identities, salted password hashes, approval and access status, session version |
 | classrooms | Classroom ID, title, join-code hash, teacher and chat settings |
 | boards | Board metadata and authoritative scene revision pointer |
 | board_scenes | Current editable board snapshot |

@@ -44,3 +44,14 @@ dialog .dialog-actions button{min-height:40px}
 .admin-assign select{flex:1;max-width:400px}
 .admin-assign label{font-weight:650}
 @media(max-width:760px){.admin-main{padding:20px 12px}.admin-grid{grid-template-columns:1fr}.admin-topbar{height:auto;min-height:65px;flex-wrap:wrap;padding:10px 12px}.admin-list{max-height:340px}.admin-heading h1{font-size:25px}}
+
+/* Teacher approval notification and registration feedback. */
+.login-notice{color:#12634e;background:#e5f5ed;border:1px solid #bde8d8;border-radius:8px;padding:12px 14px;margin:4px 0;line-height:1.5}
+.approval-notification{display:flex;align-items:center;gap:8px}
+.approval-count{background:#e5e7eb;color:#475569;border-radius:20px;min-width:22px;padding:2px 7px;font-size:12px;font-weight:750}
+.approval-notification.has-pending{background:#fff7e5;border-color:#e9c778;color:#815b14}
+.approval-notification.has-pending .approval-count{background:#d97706;color:#fff}
+.approval-notification[aria-pressed="true"]{outline:2px solid #345fdf;outline-offset:2px}
+.admin-row.pending .admin-row-label p{color:#946013;font-weight:650}
+.admin-row .approve-action{background:#26805e;color:white;border-color:#26805e}
+.admin-row .approve-action:hover{background:#1d6e50}
