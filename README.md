@@ -94,3 +94,6 @@ Use Azure Static Web Apps CLI for local proxying if desired. The frontend expect
 ## Validation
 
 The backend tests use an in-memory database and mock EasyDB HTTP responses; they exercise role boundaries, isolated classroom access, board saves/conflicts, chat, attachments, quota errors and durable-sync failures. The actual Azure/EasyDB integration still requires a deployment smoke test with the real service.
+
+### Azure session-header compatibility (v1.0.1)
+The frontend sends its signed application session in `X-Bootcamp-Session`; managed Functions can replace the standard Authorization header. The API authenticates only the dedicated session header. All frontend calls are same-origin, so no additional CORS setting is needed. EasyDB outbound bearer authentication is unchanged. Hard-refresh the app if an older script is cached after deployment.

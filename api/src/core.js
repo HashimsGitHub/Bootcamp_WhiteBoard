@@ -53,6 +53,12 @@ function makeEasyDB(key, fetcher=fetch){
     async getMedia(filename){let r;try{r=await fetcher('https://easy-db.cloud/api/v1/media/download?filename='+encodeURIComponent(filename),{headers:{Authorization:'Bearer '+key},signal:AbortSignal.timeout(12000),redirect:'error'});}catch{fail(502,'Media download failed.')}if(!r.ok)fail(r.status===429?429:502,'Media download failed.');const bytes=Buffer.from(await r.arrayBuffer());if(bytes.length>MAX_FILE)fail(413,'File exceeds the application limit.');return bytes},
   };
 }
+// SWA's managed-function proxy can replace the standard Authorization header.
+// Only accept the application's own session header; never trust platform-injected bearer credentials.
+function sessionAuthorization(headers){
+  const value=typeof headers?.get==='function'?headers.get('x-bootcamp-session'):headers?.['x-bootcamp-session'];
+  return typeof value==='string'&&value.length<=8192&&value.length>0?'Bearer '+value:'';
+}
 function makeApp(db, config){
   const {secret,password}=config;
   if(typeof secret!=='string'||secret.length<32||typeof password!=='string'||password.length<12)fail(503,'Configure SESSION_SECRET (32+ characters) and TEACHER_PASSWORD (12+ characters).');
@@ -186,4 +192,4 @@ function makeApp(db, config){
     fail(404,'Unknown operation.');
   }
 }
-module.exports={makeApp,makeEasyDB,AppError,T,COLLECTION,MAX_SCENE,MAX_FILE,sceneValid};
+module.exports={makeApp,makeEasyDB,AppError,T,COLLECTION,MAX_SCENE,MAX_FILE,sceneValid,sessionAuthorization};

@@ -29,7 +29,7 @@ function demoApi(action,b){
 }
 async function api(action,body={},binary=false){
   if(state.demo)return demoApi(action,body);
-  const resp=await fetch('/api/classroom/'+action,{method:'POST',headers:{'Content-Type':'application/json',...(state.token?{Authorization:'Bearer '+state.token}:{})},body:JSON.stringify(body),cache:'no-store'});
+  const resp=await fetch('/api/classroom/'+action,{method:'POST',headers:{'Content-Type':'application/json',...(state.token?{'X-Bootcamp-Session':state.token}:{})},body:JSON.stringify(body),cache:'no-store'});
   if(resp.ok&&binary)return resp.blob();
   let result;try{result=await resp.json()}catch{throw Error('Classroom API is unavailable. Check Azure deployment and app settings, or use local demo.')}
   if(!resp.ok){const error=Error(result.error||'Request failed.');error.status=resp.status;throw error}return result;

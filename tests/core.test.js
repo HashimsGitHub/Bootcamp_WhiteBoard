@@ -33,3 +33,16 @@ test('adapter uses documented endpoints and dedicated storage; rejects quota and
   const quota=makeEasyDB('test-key',async()=>new Response('{}',{status:429}));await assert.rejects(quota.select(T.rooms),e=>e.status===429);
   const durability=makeEasyDB('test-key',async()=>new Response('{"success":true,"azureSynced":false}',{status:200}));await assert.rejects(durability.putScene('x',{}),e=>e.status===502);
 });
+
+ test('SWA session header ignores platform Authorization and uses only app session',async()=>{
+ const {sessionAuthorization}=require('../api/src/core');
+ const db=memoryDB(),h=makeApp(db,{password:PASSWORD,secret:SECRET});
+ const {token}=await h('login',{name:'Teacher',password:PASSWORD},'','test');
+ const headers=new Headers({'authorization':'Bearer azure-platform-token','x-bootcamp-session':token});
+ assert.equal(sessionAuthorization(headers),'Bearer '+token);
+ assert.deepEqual(await h('classes',{},sessionAuthorization(headers)),{rooms:[]});
+ const noToken=new Headers({'authorization':'Bearer azure-platform-token'});
+ assert.equal(sessionAuthorization(noToken),'');
+ await assert.rejects(h('classes',{},sessionAuthorization(noToken)),e=>e.status===401&&e.message==='Please sign in.');
+ await assert.rejects(h('classes',{},sessionAuthorization(new Headers({'x-bootcamp-session':'fake'}))),e=>e.status===401&&e.message==='Invalid session.');
+ });

@@ -1,6 +1,6 @@
 'use strict';
 const {app}=require('@azure/functions');
-const {makeApp,makeEasyDB}=require('./core');
+const {makeApp,makeEasyDB,sessionAuthorization}=require('./core');
 let handler;
 app.http('classroom',{
   route:'classroom/{action}',methods:['POST'],authLevel:'anonymous',
@@ -13,7 +13,7 @@ app.http('classroom',{
       if(length>8*1024*1024)return {status:413,jsonBody:{error:'Request is too large.'},headers};
       let body;try{body=await request.json()}catch{return {status:400,jsonBody:{error:'Invalid JSON.'},headers}}
       if(!body||typeof body!=='object'||Array.isArray(body))return {status:400,jsonBody:{error:'Invalid request.'},headers};
-      const result=await handler(request.params.action,body,request.headers.get('authorization')||'',(request.headers.get('x-forwarded-for')||'unknown').split(',')[0]);
+      const result=await handler(request.params.action,body,sessionAuthorization(request.headers),(request.headers.get('x-forwarded-for')||'unknown').split(',')[0]);
       if(result.binary)return {body:new Uint8Array(result.binary),headers:{...headers,'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="download"'}};
       return {jsonBody:result,headers};
     }catch(e){
