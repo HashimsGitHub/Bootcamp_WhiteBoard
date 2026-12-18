@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>AI Bootcamp Whiteboard</title><link rel="stylesheet" href="style.css?v=2.1.0">
+<title>AI Bootcamp Whiteboard</title><link rel="stylesheet" href="style.css?v=2.1.1">
 <script defer src="board.js"></script><script defer src="qr.js?v=2.1.0"></script><script defer src="app.js?v=2.1.0"></script>
 </head>
 <body>
@@ -18,9 +18,11 @@
     <div class="login-card"><div class="eyebrow">AI BOOTCAMP</div><h2>Welcome to class</h2><p>Join a classroom, sign in as a teacher, or manage the platform.</p>
       <div class="toggle" aria-label="Sign-in mode"><button id="studentTab" class="active">Student</button><button id="teacherTab">Teacher</button><button id="adminTab">Admin</button></div>
       <form id="loginForm"><label for="name" id="nameLabel">Display name</label><input id="name" maxlength="60" required placeholder="Your name" autocomplete="nickname"><label id="credentialLabel" for="credential">Classroom code</label><input id="credential" required maxlength="160" placeholder="Enter the classroom code" autocomplete="off"><button class="primary" type="submit" id="loginButton">Join classroom</button><p id="loginNotice" class="login-notice" role="status" hidden></p><p id="loginError" class="error" role="alert"></p></form>
-      <button id="registerToggle" class="text-button" hidden>Create teacher account</button>
-      <button id="demoButton" class="text-button">Try a local whiteboard demo</button>
+      <button id="registerToggle" class="text-button login-account-link" hidden>Create teacher account</button>
       <p class="login-foot">Students do not need an account or email address.</p>
+      <div class="login-demo">
+        <button id="demoButton" class="text-button">Try a local whiteboard demo</button>
+      </div>
     </div>
   </div>
 </section>

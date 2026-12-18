@@ -55,3 +55,9 @@ dialog .dialog-actions button{min-height:40px}
 .admin-row.pending .admin-row-label p{color:#946013;font-weight:650}
 .admin-row .approve-action{background:#26805e;color:white;border-color:#26805e}
 .admin-row .approve-action:hover{background:#1d6e50}
+
+/* Keep the optional demo separate from account and sign-in actions. */
+.login-card .login-account-link{display:block;width:100%;text-align:center;margin:0 0 8px}
+.login-card .login-foot{text-align:center}
+.login-demo{border-top:1px solid var(--line);margin-top:20px;padding-top:12px;text-align:center}
+.login-demo .text-button{display:block;width:100%;white-space:normal}
