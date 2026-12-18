@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>AI Bootcamp Whiteboard</title><link rel="stylesheet" href="style.css">
+<script defer src="board.js"></script><script defer src="app.js"></script>
+</head>
+<body>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<section id="welcome" class="welcome">
+  <div class="welcome-illustration">
+    <div class="brand brand-light"><span class="logo">B<span></span></span><span>Bootcamp<span class="brand-sub">WHITEBOARD</span></span></div>
+    <div class="welcome-content"><div class="mini-note">Live classroom</div><h1>Teach visually.<br>Learn together.</h1><p>A classroom workspace for drawing ideas, sharing code and learning AI.</p>
+      <div class="preview"><div class="preview-title">From idea to application</div><div class="preview-diagram"><div>Prompt</div><span>→</span><div>AI model</div><span>→</span><div>Output</div></div><div class="preview-note">Try it yourself!<br>Build your first AI app.</div></div>
+    </div>
+  </div>
+  <div class="login-area">
+    <div class="login-card"><div class="eyebrow">AI BOOTCAMP</div><h2>Welcome to class</h2><p>Join a classroom or sign in as the teacher.</p>
+      <div class="toggle" aria-label="Sign-in mode"><button id="studentTab" class="active">Student</button><button id="teacherTab">Teacher</button></div>
+      <form id="loginForm"><label for="name">Display name</label><input id="name" maxlength="60" required placeholder="Your name" autocomplete="nickname"><label id="credentialLabel" for="credential">Classroom code</label><input id="credential" required maxlength="160" placeholder="Enter the classroom code" autocomplete="off"><button class="primary" type="submit" id="loginButton">Join classroom</button><p id="loginError" class="error" role="alert"></p></form>
+      <button id="demoButton" class="text-button">Try a local whiteboard demo</button>
+      <p class="login-foot">No student account or email required. Use a nickname.</p>
+    </div>
+  </div>
+</section>
+<section id="workspace" hidden>
+<header class="topbar">
+  <div class="brand"><span class="logo">B<span></span></span><span>Bootcamp<span class="brand-sub">WHITEBOARD</span></span></div>
+  <div class="top-divider"></div>
+  <div class="class-picker"><label class="tiny" for="classSelect">Classroom</label><select id="classSelect" aria-label="Classroom"></select></div>
+  <button class="secondary teacher-only" id="createClass" title="Create classroom">+ Class</button>
+  <div class="top-spacer"></div>
+  <div id="syncLabel" class="sync-label"><span class="status-dot"></span><span id="syncText">Ready</span></div>
+  <button class="secondary teacher-only" id="joinCode" title="Copy classroom code" hidden>Class code</button>
+  <button class="secondary" id="toggleChat" title="Show or hide class chat">Chat</button>
+  <button class="avatar-button" id="signOut" title="Sign out"><span id="avatar">T</span><span id="displayName"></span><span class="chev">↗</span></button>
+</header>
+<main class="main">
+  <div class="board-area">
+    <div class="board-top"><div class="board-title"><label for="boardSelect" class="tiny">Whiteboard</label><select id="boardSelect" aria-label="Select whiteboard"></select></div><button id="newBoard" class="secondary teacher-only">+ Board</button><div class="top-spacer"></div><span id="viewOnly" class="muted" hidden>View only</span><button id="saveBoard" class="secondary teacher-only" title="Save board now">Save</button><button id="exportJson" class="secondary" title="Export editable JSON">JSON</button><button id="exportPng" class="secondary" title="Export board image">PNG</button><button id="fullscreen" class="secondary" title="Toggle presentation mode">Present</button></div>
+    <div class="canvas-shell" id="canvasShell">
+      <canvas id="canvas" aria-label="Whiteboard drawing canvas"></canvas>
+      <div id="canvasEmpty" class="canvas-empty" hidden><span class="empty-icon">▧</span><h2 id="emptyTitle">Create a whiteboard</h2><p id="emptyText">Start with a blank board for your next lesson.</p><button class="primary teacher-only" id="emptyAction">Create board</button></div>
+      <div class="tools" id="tools" aria-label="Drawing tools">
+        <button data-tool="select" title="Select / move (V)" aria-label="Select"><svg viewBox="0 0 24 24"><path d="M5 3l14 10-7 1-4 7z"/></svg></button>
+        <button data-tool="pen" class="active" title="Pen (P)" aria-label="Pen"><svg viewBox="0 0 24 24"><path d="M4 20l4-1 12-12-4-4L4 15zM13 6l4 4"/></svg></button>
+        <button data-tool="rect" title="Rectangle (R)" aria-label="Rectangle"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/></svg></button>
+        <button data-tool="ellipse" title="Circle (O)" aria-label="Circle"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8" ry="7"/></svg></button>
+        <button data-tool="arrow" title="Arrow (A)" aria-label="Arrow"><svg viewBox="0 0 24 24"><path d="M4 20L20 4M10 4h10v10"/></svg></button>
+        <button data-tool="text" title="Text (T)" aria-label="Text"><svg viewBox="0 0 24 24"><path d="M5 5h14M12 5v15M8 20h8"/></svg></button>
+        <button data-tool="sticky" title="Sticky note (N)" aria-label="Sticky note"><svg viewBox="0 0 24 24"><path d="M4 4h16v11l-5 5H4zM15 20v-5h5"/></svg></button>
+        <button data-tool="code" title="Code block" aria-label="Code block"><svg viewBox="0 0 24 24"><path d="M8 6l-6 6 6 6M16 6l6 6-6 6M14 4l-4 16"/></svg></button>
+        <button id="addImage" title="Insert image" aria-label="Insert image"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="2"/><path d="M3 17l5-5 4 4 4-6 5 7"/></svg></button>
+        <button data-tool="eraser" title="Erase object (E)" aria-label="Eraser"><svg viewBox="0 0 24 24"><path d="M3 15l10-10 7 7-9 9H8zM8 10l7 7M11 21h10"/></svg></button>
+        <button data-tool="pan" title="Pan (H / Space)" aria-label="Pan"><svg viewBox="0 0 24 24"><path d="M7 12V6a2 2 0 014 0v5-7a2 2 0 014 0v7-5a2 2 0 014 0v8a7 7 0 01-14 3L3 13a2 2 0 013-2l1 1"/></svg></button>
+        <div class="tool-divider"></div><button id="undo" title="Undo" aria-label="Undo">↶</button><button id="redo" title="Redo" aria-label="Redo">↷</button><button id="deleteObject" title="Delete selected object" aria-label="Delete selected object">⌫</button>
+      </div>
+      <div id="styleBar" class="stylebar teacher-only"><label for="strokeColor">Color</label><input id="strokeColor" type="color" value="#263650"><div class="swatches" id="swatches"><button data-color="#263650" style="--c:#263650" aria-label="Dark ink"></button><button data-color="#3266de" style="--c:#3266de" aria-label="Blue"></button><button data-color="#e65355" style="--c:#e65355" aria-label="Red"></button><button data-color="#178d74" style="--c:#178d74" aria-label="Green"></button><button data-color="#d68d23" style="--c:#d68d23" aria-label="Orange"></button></div><span class="tool-divider"></span><label for="strokeWidth">Width</label><select id="strokeWidth"><option value="2">2 px</option><option value="4" selected>4 px</option><option value="8">8 px</option><option value="14">14 px</option></select></div>
+      <div class="canvas-bottom"><button id="exitPresent" class="secondary" hidden>Exit presentation</button><div class="zoom"><button id="zoomOut" title="Zoom out">−</button><button id="zoomReset" title="Reset zoom and pan">100%</button><button id="zoomIn" title="Zoom in">+</button><button id="fit" title="Fit objects">Fit</button></div><div class="canvas-actions teacher-only"><button id="importJson" class="secondary" title="Import editable JSON">Import</button><button id="clearBoard" class="secondary danger" title="Clear board">Clear</button></div></div>
+    </div>
+    <footer class="board-footer"><span id="boardStatus">Select or create a board.</span><span>AI Bootcamp · <span id="modeLabel">Classroom</span></span></footer>
+  </div>
+  <aside class="chat" id="chatPanel">
+    <div class="chat-header"><div><h2>Class chat</h2><p id="chatSubtitle">Share with your classroom</p></div><button id="closeChat" class="icon-button" aria-label="Hide chat">×</button></div>
+    <div class="chat-controls teacher-only"><label><input type="checkbox" id="chatEnabled" checked> Allow student messages</label></div>
+    <div class="chat-scroll" id="chatScroll"><button id="olderMessages" class="text-button" hidden>Load older messages</button><div id="messages"></div></div>
+    <div class="chat-composer"><form id="messageForm"><label class="sr-only" for="message">Message</label><textarea id="message" rows="3" maxlength="10000" placeholder="Message the class…"></textarea><div class="composer-footer"><button id="attach" type="button" class="icon-button teacher-only" title="Share a file">＋</button><button id="codeMode" type="button" class="icon-button" title="Send as code" aria-pressed="false">&lt;/&gt;</button><div class="top-spacer"></div><button class="primary small" id="sendMessage" type="submit">Send ↗</button></div></form><p id="chatHint" class="muted">Share links, notes or code.</p></div>
+  </aside>
+</main>
+</section>
+<dialog id="textDialog"><form id="textForm"><h2 id="dialogTitle">Add text</h2><label for="dialogText">Content</label><textarea id="dialogText" rows="5" maxlength="10000" required></textarea><div class="dialog-actions"><button type="button" id="cancelText" class="secondary">Cancel</button><button type="submit" class="primary">Add</button></div></form></dialog>
+<input type="file" id="imageInput" accept="image/png,image/jpeg,image/webp" hidden>
+<input type="file" id="jsonInput" accept=".json,application/json" hidden>
+<input type="file" id="attachInput" accept=".pdf,.txt,.md,.csv,.json,.ipynb,.py,.js,.html,.css,.zip,.png,.jpg,.jpeg,.webp,.docx,.pptx,.xlsx" hidden>
+</body>
+</html>

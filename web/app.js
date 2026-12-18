@@ -1,0 +1,145 @@
+'use strict';
+const $=id=>document.getElementById(id);
+const state={user:null,token:'',demo:false,rooms:[],room:null,boards:[],current:null,revision:0,dirty:false,saving:null,saveTimer:null,pollTimer:null,pollBusy:false,paused:false,messages:[],codeMode:false,mode:'student',switching:false,epoch:0};
+const DEMO_ROOM='00000000-0000-4000-8000-000000000001',DEMO_BOARD='00000000-0000-4000-8000-000000000002';
+const localDemo=()=>{try{return JSON.parse(localStorage.getItem('bootcamp_demo_v1'))||{boards:[{id:DEMO_BOARD,title:'Demo whiteboard',revision:0,objects:[]}],messages:[]}}catch{return {boards:[{id:DEMO_BOARD,title:'Demo whiteboard',revision:0,objects:[]}],messages:[]}}};
+let demoData,toastTimer;
+function toast(text){$('toast').textContent=text;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,5500)}
+function sync(text,kind=''){ $('syncText').textContent=text;$('syncLabel').className='sync-label '+kind;$('boardStatus').textContent=text; }
+function fail(e){toast(e.message||'Something went wrong.');if(e.status===429){state.paused=true;clearTimeout(state.pollTimer);sync('Quota reached — refresh paused','error-state')}else if(e.status===401&&state.user&&!state.demo){toast('Session expired. Export any unsaved board before signing in again.');sync('Session expired','error-state')}else sync(e.message||'Request failed','error-state')}
+const teacher=()=>state.user?.role==='teacher';
+const editable=()=>teacher()&&!!state.current&&!state.switching;
+const board=new Whiteboard($('canvas'),()=>markDirty(),editable);
+function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500)}
+const safeName=name=>(name||'whiteboard').replace(/[^a-zA-Z0-9 _-]/g,'_').slice(0,100);
+function evidenceBackup(){if(!state.current)return;download(new Blob([JSON.stringify({format:'bootcamp-whiteboard-v1',title:state.current.title,objects:board.objects},null,2)],{type:'application/json'}),safeName(state.current.title)+'.json')}
+function persistDemo(){localStorage.setItem('bootcamp_demo_v1',JSON.stringify(demoData))}
+function demoApi(action,b){
+  const room={id:DEMO_ROOM,title:'Local demo',chat_enabled:true};
+  const metas=()=>demoData.boards.map(({objects,...meta})=>meta);
+  if(action==='classes')return {rooms:[room]};
+  if(action==='poll')return {room,boards:metas(),messages:demoData.messages.slice(-80),chat_enabled:true};
+  if(action==='board'){const {objects,...meta}=demoData.boards.find(x=>x.id===b.boardId);return {board:meta,objects}}
+  if(action==='create-board'){const row={id:crypto.randomUUID(),title:b.title,revision:0,objects:[]};demoData.boards.push(row);persistDemo();return {board:{id:row.id,title:row.title,revision:0},objects:[]}}
+  if(action==='save'){const row=demoData.boards.find(x=>x.id===b.boardId);row.objects=structuredClone(b.objects);row.revision++;persistDemo();return {board:{id:row.id,title:row.title,revision:row.revision}}}
+  if(action==='message'){demoData.messages.push({sequence:Date.now(),message_id:crypto.randomUUID(),display_name:'Demo teacher',sender_role:'teacher',kind:b.kind||'text',body:b.text,created_at:new Date().toISOString()});persistDemo();return {ok:true}}
+  if(action==='delete-message'){demoData.messages=demoData.messages.filter(m=>m.message_id!==b.messageId);persistDemo();return {ok:true}}
+  if(action==='older')return {messages:[]};
+  throw Error('This feature is available in the deployed classroom.');
+}
+async function api(action,body={},binary=false){
+  if(state.demo)return demoApi(action,body);
+  const resp=await fetch('/api/classroom/'+action,{method:'POST',headers:{'Content-Type':'application/json',...(state.token?{Authorization:'Bearer '+state.token}:{})},body:JSON.stringify(body),cache:'no-store'});
+  if(resp.ok&&binary)return resp.blob();
+  let result;try{result=await resp.json()}catch{throw Error('Classroom API is unavailable. Check Azure deployment and app settings, or use local demo.')}
+  if(!resp.ok){const error=Error(result.error||'Request failed.');error.status=resp.status;throw error}return result;
+}
+function showMode(mode){state.mode=mode;$('studentTab').classList.toggle('active',mode==='student');$('teacherTab').classList.toggle('active',mode==='teacher');$('credentialLabel').textContent=mode==='student'?'Classroom code':'Teacher password';$('credential').type=mode==='student'?'text':'password';$('credential').placeholder=mode==='student'?'Enter the classroom code':'Enter teacher password';$('credential').value='';$('loginButton').textContent=mode==='student'?'Join classroom':'Sign in as teacher';$('loginError').textContent=''}
+$('teacherTab').onclick=()=>showMode('teacher');$('studentTab').onclick=()=>showMode('student');
+$('loginForm').onsubmit=async e=>{e.preventDefault();$('loginButton').disabled=true;$('loginError').textContent='';try{const result=await api(state.mode==='teacher'?'login':'join',{name:$('name').value.trim(),[state.mode==='teacher'?'password':'code']:$('credential').value});state.user=result.user;state.token=result.token;sessionStorage.setItem('bootcamp_session',JSON.stringify({user:state.user,token:state.token}));$('credential').value='';await enter(result.room?.id)}catch(err){$('loginError').textContent=err.message;state.user=null;state.token='';sessionStorage.removeItem('bootcamp_session');$('welcome').hidden=false;$('workspace').hidden=true}finally{$('loginButton').disabled=false}};
+$('demoButton').onclick=async()=>{state.demo=true;demoData=localDemo();state.user={name:'Demo teacher',role:'teacher'};try{await enter(DEMO_ROOM)}catch(e){fail(e)}};
+function updateRole(){
+  document.querySelectorAll('.teacher-only').forEach(el=>el.hidden=!teacher());
+  for(const btn of document.querySelectorAll('[data-tool]'))btn.hidden=!teacher()&&btn.dataset.tool!=='pan';
+  ['addImage','undo','redo','deleteObject'].forEach(key=>$(key).hidden=!teacher());
+  $('viewOnly').hidden=teacher();$('createClass').hidden=!teacher()||state.demo;$('joinCode').hidden=!teacher()||state.demo||!state.room;$('attach').hidden=!teacher()||state.demo;$('chatEnabled').parentElement.parentElement.hidden=!teacher()||state.demo;
+  $('displayName').textContent=state.user?.name||'';$('avatar').textContent=(state.user?.name||'?').charAt(0).toUpperCase();$('modeLabel').textContent=state.demo?'Local demo · browser only':'Classroom';
+  if(!teacher())board.setTool('pan');
+}
+async function enter(preferred){
+  $('welcome').hidden=true;$('workspace').hidden=false;state.paused=false;state.epoch++;updateRole();board.resize();
+  if(innerWidth<700)$('chatPanel').hidden=true;
+  const result=await api('classes');state.rooms=result.rooms;fillRooms();
+  if(state.rooms.length){const room=state.rooms.find(r=>r.id===preferred)||state.rooms[0];await openRoom(room.id)}else{state.room=null;state.boards=[];state.current=null;fillBoards();showEmpty('Create a classroom','Create your first classroom, then share its access code.','Create classroom');sync('No classroom selected');$('message').disabled=true;$('sendMessage').disabled=true;renderMessages()}
+}
+function fillRooms(){ $('classSelect').replaceChildren();const placeholder=new Option(state.rooms.length?'Select classroom':'No classrooms','');placeholder.disabled=true;$('classSelect').append(placeholder);state.rooms.forEach(r=>$('classSelect').append(new Option(r.title,r.id)));$('classSelect').value=state.room?.id||''}
+function fillBoards(){ $('boardSelect').replaceChildren(new Option(state.boards.length?'Select whiteboard':'No whiteboards',''));for(const b of state.boards)$('boardSelect').append(new Option(b.title,b.id));$('boardSelect').value=state.current?.id||'';['newBoard'].forEach(x=>$(x).disabled=!state.room);['saveBoard','exportJson','exportPng','importJson','clearBoard'].forEach(x=>$(x).disabled=!state.current)}
+function showEmpty(title,copy,action){$('canvasEmpty').hidden=false;$('emptyTitle').textContent=title;$('emptyText').textContent=copy;$('emptyAction').textContent=action;$('emptyAction').hidden=!teacher();$('emptyAction').onclick=()=>state.room?createBoard():createClass()}
+function clearCurrent(){state.current=null;state.revision=0;state.dirty=false;clearTimeout(state.saveTimer);board.setObjects([]);fillBoards()}
+async function guardedSwitch(fn){if(state.switching)return;state.switching=true;try{if(state.dirty||state.saving){await saveNow();if(state.dirty){toast('Board is not saved. Export JSON or save before switching.');return}}await fn()}catch(e){fail(e)}finally{state.switching=false;fillRooms();fillBoards()}}
+async function openRoom(roomId){
+  clearTimeout(state.pollTimer);state.epoch++;state.room=state.rooms.find(r=>r.id===roomId)||{id:roomId};state.messages=[];state.boards=[];clearCurrent();fillRooms();renderMessages();sync('Loading classroom');updateRole();
+  if(state.pollBusy){for(let i=0;i<40&&state.pollBusy;i++)await new Promise(resolve=>setTimeout(resolve,250))}
+  await refresh(true);schedulePoll();
+}
+function schedulePoll(){clearTimeout(state.pollTimer);if(state.paused||state.demo||!state.room||document.hidden)return;state.pollTimer=setTimeout(async()=>{try{await refresh()}catch(e){fail(e)}finally{schedulePoll()}},state.pollBusy?18000:12000)}
+async function refresh(force=false){
+  if(!state.room||state.pollBusy||state.paused&&!force)return;
+  state.pollBusy=true;const epoch=state.epoch,roomId=state.room.id;
+  try{const data=await api('poll',{roomId});if(epoch!==state.epoch||state.room?.id!==roomId)return;
+    state.room=data.room;state.boards=data.boards;fillBoards();$('chatSubtitle').textContent=state.room.title;$('chatEnabled').checked=!!data.chat_enabled;$('joinCode').hidden=!teacher()||state.demo;$('joinCode').textContent=state.room.code?'Code: '+state.room.code:'Class code';
+    const incoming=data.messages||[];const min=incoming.length?Number(incoming[0].sequence):Infinity;const older=incoming.length>=80?state.messages.filter(m=>Number(m.sequence)<min):[];state.messages=[...older,...incoming];renderMessages();
+    $('olderMessages').hidden=state.demo||state.messages.length<80;$('message').disabled=!teacher()&&!data.chat_enabled;$('sendMessage').disabled=$('message').disabled;$('chatHint').textContent=$('message').disabled?'The teacher has paused student messages.':'Share links, notes or code.';
+    if(!state.current){if(state.boards.length)await openBoard(state.boards[0].id,epoch);else{showEmpty(teacher()?'Create a whiteboard':'Waiting for the teacher','Select a board when it becomes available.','Create board');sync('No boards yet');}}
+    else if(!teacher()){const meta=state.boards.find(b=>b.id===state.current.id);if(meta&&meta.revision!==state.revision)await openBoard(meta.id,epoch,true)}
+    if(state.current&&!state.dirty&&!state.saving)sync(state.demo?'Saved locally':'Connected · saved');
+  }finally{state.pollBusy=false}
+}
+async function openBoard(boardId,epoch=state.epoch,quiet=false){
+  if(!boardId||!state.room)return;const roomId=state.room.id,old=state.current?.id;
+  const response=await api('board',{roomId,boardId});if(epoch!==state.epoch||roomId!==state.room?.id)return;
+  state.current=response.board;state.revision=response.board.revision;state.dirty=false;state.recovering=false;board.setObjects(response.objects);if(old!==boardId&&!quiet)board.fit();$('canvasEmpty').hidden=true;fillBoards();
+  if(teacher()&&!quiet&&!state.demo){try{const draft=JSON.parse(localStorage.getItem(draftKey())||'null');if(draft&&draft.revision===state.revision&&confirm('Recover an unsaved local draft for this board?')){board.setObjects(draft.objects);markDirty()}else if(draft&&draft.revision!==state.revision){sync('Older draft found; cloud version loaded','warn');if(confirm('A newer cloud revision exists. Download your older local draft as JSON?'))download(new Blob([JSON.stringify({format:'bootcamp-whiteboard-v1',title:state.current.title,objects:draft.objects})],{type:'application/json'}),safeName(state.current.title)+'-local-draft.json')}}catch{}}
+}
+const draftKey=()=>state.current?'bootcamp_wb_draft_'+state.current.id:'';
+function markDirty(){
+  if(!teacher()||!state.current)return;state.dirty=true;state.generation=(state.generation||0)+1;sync('Unsaved changes','warn');
+  if(!state.demo)try{localStorage.setItem(draftKey(),JSON.stringify({revision:state.revision,objects:board.objects}))}catch{toast('Local draft storage is full. Export JSON before leaving.')}
+  clearTimeout(state.saveTimer);if(!state.paused)state.saveTimer=setTimeout(()=>saveNow().catch(fail),2500);
+}
+async function saveNow(){
+  clearTimeout(state.saveTimer);if(state.saving){await state.saving;if(state.dirty)return saveNow();return}
+  if(!state.current||!state.dirty||!teacher())return;
+  const current=state.current.id,gen=state.generation,objects=board.clone(),revision=state.revision,roomId=state.room.id;
+  if(new Blob([JSON.stringify(objects)]).size>800000){sync('Board exceeds 800 KB — export JSON','error-state');throw Error('Board is too large to save. Export JSON and split content into smaller boards.')}
+  sync('Saving…','warn');
+  state.saving=(async()=>{try{const r=await api('save',{roomId,boardId:current,objects,revision});if(state.current?.id!==current)return;state.current=r.board;state.revision=r.board.revision;state.dirty=state.generation!==gen;if(!state.demo){try{if(!state.dirty)localStorage.removeItem(draftKey());else localStorage.setItem(draftKey(),JSON.stringify({revision:state.revision,objects:board.objects}))}catch{}}sync(state.dirty?'Unsaved changes':state.demo?'Saved locally':'Saved to EasyDB',state.dirty?'warn':'');}
+    catch(e){state.dirty=true;sync(e.status===409?'Save conflict — export JSON':'Save failed — export or retry','error-state');throw e}finally{state.saving=null}})();
+  await state.saving;if(state.dirty&&!state.paused)state.saveTimer=setTimeout(()=>saveNow().catch(fail),2500)
+}
+async function createClass(){if(!teacher()||state.demo)return;const title=prompt('Classroom name','AI Bootcamp');if(!title?.trim())return;await guardedSwitch(async()=>{const r=await api('create',{title:title.trim()});state.rooms.unshift(r.room);await openRoom(r.room.id);toast('Classroom created. Copy the code to invite students.')})}
+async function createBoard(){if(!teacher()||!state.room)return;const title=prompt('Whiteboard name','New lesson');if(!title?.trim())return;await guardedSwitch(async()=>{const r=await api('create-board',{roomId:state.room.id,title:title.trim()});state.boards.unshift(r.board);state.current=r.board;state.revision=0;state.dirty=false;board.setObjects(r.objects);board.reset();$('canvasEmpty').hidden=true;fillBoards();sync('Board created')})}
+$('createClass').onclick=createClass;$('newBoard').onclick=createBoard;
+$('classSelect').onchange=e=>{const value=e.target.value;guardedSwitch(()=>openRoom(value))};
+$('boardSelect').onchange=e=>{const value=e.target.value;guardedSwitch(()=>openBoard(value))};
+$('saveBoard').onclick=()=>{state.paused=false;saveNow().then(schedulePoll).catch(fail)};
+$('exportJson').onclick=evidenceBackup;$('exportPng').onclick=async()=>{try{download(await board.png(),safeName(state.current?.title)+'.png')}catch(e){fail(e)}};
+$('joinCode').onclick=async()=>{if(state.room?.code){try{await navigator.clipboard.writeText(state.room.code);toast('Classroom code copied.')}catch{prompt('Classroom code',state.room.code)}}};
+$('signOut').onclick=async()=>{if(state.dirty||state.saving){try{await saveNow()}catch(e){if(!confirm('Unsaved changes remain. Leave anyway? Download JSON first if needed.'))return}}clearTimeout(state.pollTimer);clearTimeout(state.saveTimer);state.epoch++;state.user=null;state.room=null;state.current=null;state.token='';state.demo=false;state.dirty=false;state.paused=false;sessionStorage.removeItem('bootcamp_session');$('workspace').hidden=true;$('welcome').hidden=false;};
+$('toggleChat').onclick=()=>{$('chatPanel').hidden=!$('chatPanel').hidden};$('closeChat').onclick=()=>{$('chatPanel').hidden=true};
+$('fullscreen').onclick=()=>{document.body.classList.toggle('present');toast('Presentation mode. Press Escape or tap Exit presentation.');$('exitPresent').hidden=!document.body.classList.contains('present')};
+$('exitPresent').onclick=()=>{document.body.classList.remove('present');$('exitPresent').hidden=true};
+function textWithLinks(text){const frag=document.createDocumentFragment(),parts=String(text).split(/(https?:\/\/[^\s<>]+)/g);for(const part of parts){if(/^https?:\/\//.test(part)){let url;try{url=new URL(part)}catch{}if(url&&(url.protocol==='http:'||url.protocol==='https:')){const a=document.createElement('a');a.href=url.href;a.textContent=part;a.target='_blank';a.rel='noopener noreferrer';frag.append(a);continue}}frag.append(document.createTextNode(part))}return frag}
+const element=(tag,cls,text)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(text!==undefined)el.textContent=text;return el};
+let lastRendered='';
+function renderMessages(){
+  const signature=state.messages.map(m=>m.message_id).join('|')+':'+teacher();if(signature===lastRendered&&$('messages').childNodes.length)return;lastRendered=signature;
+  const container=$('messages'),scroll=$('chatScroll'),nearBottom=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<90;container.replaceChildren();
+  if(!state.messages.length){container.append(element('div','chat-empty','No messages yet. Share an announcement, link or code snippet with the class.'));return}
+  for(const m of state.messages){
+    const card=element('article','message-card'),av=element('div','message-avatar '+(m.sender_role==='teacher'?'teacher':''),(m.display_name||'?').charAt(0).toUpperCase()),body=element('div','message-body'),meta=element('div','message-meta');meta.append(element('strong','',m.display_name));if(m.sender_role==='teacher')meta.append(element('span','role-tag','Teacher'));meta.append(element('span','',new Date(m.created_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})));body.append(meta);
+    if(m.kind==='file'){const button=element('button','file-card','↓ '+m.attachment_name);button.onclick=async()=>{try{download(await api('download',{roomId:state.room.id,messageId:m.message_id},true),m.attachment_name)}catch(e){fail(e)}};body.append(button)}
+    else if(m.kind==='code'){body.append(element('pre','',m.body));const copy=element('button','message-action','Copy code');copy.onclick=()=>navigator.clipboard.writeText(m.body).then(()=>toast('Code copied.')).catch(()=>toast('Clipboard unavailable.'));body.append(copy)}
+    else{const p=element('div','message-text');p.append(textWithLinks(m.body));body.append(p)}
+    if(teacher()){const del=element('button','message-action','Delete');del.onclick=async()=>{if(!confirm('Remove this message from the classroom?'))return;try{await api('delete-message',{roomId:state.room.id,messageId:m.message_id});state.messages=state.messages.filter(x=>x.message_id!==m.message_id);renderMessages();await refresh()}catch(e){fail(e)}};body.append(del)}
+    card.append(av,body);container.append(card);
+  }
+  if(nearBottom)scroll.scrollTop=scroll.scrollHeight;
+}
+$('olderMessages').onclick=async()=>{try{const first=state.messages[0];if(!first)return;const oldHeight=$('chatScroll').scrollHeight;const result=await api('older',{roomId:state.room.id,before:Number(first.sequence)});state.messages=[...result.messages,...state.messages];renderMessages();$('chatScroll').scrollTop=$('chatScroll').scrollHeight-oldHeight;$('olderMessages').hidden=result.messages.length<80}catch(e){fail(e)}};
+$('messageForm').onsubmit=async e=>{e.preventDefault();const text=$('message').value.trim();if(!text||!state.room)return;$('sendMessage').disabled=true;try{await api('message',{roomId:state.room.id,kind:state.codeMode?'code':'text',text});$('message').value='';await refresh();$('chatScroll').scrollTop=$('chatScroll').scrollHeight}catch(e){fail(e)}finally{$('sendMessage').disabled=$('message').disabled}};
+$('message').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();$('messageForm').requestSubmit()}});
+$('codeMode').onclick=()=>{state.codeMode=!state.codeMode;$('codeMode').classList.toggle('active',state.codeMode);$('codeMode').setAttribute('aria-pressed',String(state.codeMode));$('message').placeholder=state.codeMode?'Paste your code…':'Message the class…'};
+$('chatEnabled').onchange=async()=>{try{await api('settings',{roomId:state.room.id,enabled:$('chatEnabled').checked});await refresh()}catch(e){fail(e);$('chatEnabled').checked=!$('chatEnabled').checked}};
+$('attach').onclick=()=>$('attachInput').click();$('attachInput').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f||!state.room)return;if(f.size>5*1024*1024){toast('Attachment limit is 5 MB. Share a link for larger files.');return}try{toast('Uploading attachment…');const base64=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(f)});await api('upload',{roomId:state.room.id,name:f.name,base64});await refresh();toast('File shared.')}catch(err){fail(err)}};
+document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>board.setTool(b.dataset.tool));
+$('strokeColor').oninput=e=>board.color=e.target.value;$('strokeWidth').onchange=e=>board.stroke=Number(e.target.value);document.querySelectorAll('[data-color]').forEach(b=>b.onclick=()=>{board.color=b.dataset.color;$('strokeColor').value=board.color});
+$('undo').onclick=()=>board.undo();$('redo').onclick=()=>board.redo();$('deleteObject').onclick=()=>board.remove();$('clearBoard').onclick=()=>{if(confirm('Clear all objects? You can undo this change.'))board.clear()};
+$('zoomOut').onclick=()=>board.setZoom(board.zoom/1.2);$('zoomIn').onclick=()=>board.setZoom(board.zoom*1.2);$('zoomReset').onclick=()=>board.reset();$('fit').onclick=()=>board.fit();
+$('addImage').onclick=()=>$('imageInput').click();$('imageInput').onchange=async e=>{const f=e.target.files[0];e.target.value='';try{if(f)await board.addImage(f)}catch(err){fail(err)}};
+$('importJson').onclick=()=>$('jsonInput').click();$('jsonInput').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{if(f.size>2_000_000)throw Error('JSON file is too large.');const data=JSON.parse(await f.text());if(data.format!=='bootcamp-whiteboard-v1'||!Array.isArray(data.objects)||data.objects.length>1500)throw Error('Invalid Bootcamp whiteboard file.');if(data.objects.some(o=>!o||typeof o.id!=='string'||!['pen','rect','ellipse','arrow','text','sticky','image','code'].includes(o.type)||![o.x,o.y,o.w,o.h,o.stroke].every(n=>Number.isFinite(n))||!/^#[0-9a-f]{6}$/i.test(o.color)||o.type==='image'&&!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(o.src||'')||o.type==='pen'&&(!Array.isArray(o.points)||o.points.length>12000||o.points.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)))||['text','sticky','code'].includes(o.type)&&typeof o.text!=='string'))throw Error('Invalid board objects.');if(!board.objects.length||confirm('Replace current objects with this imported board?'))board.import(data.objects)}catch(err){fail(err)}};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){document.body.classList.remove('present');$('exitPresent').hidden=true;return}if($('workspace').hidden||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)||$('textDialog').open)return;if(e.code==='Space'){e.preventDefault();board.space=true;return}if(!editable())return;const key=e.key.toLowerCase();if((e.ctrlKey||e.metaKey)&&key==='z'){e.preventDefault();e.shiftKey?board.redo():board.undo();return}if((e.ctrlKey||e.metaKey)&&key==='y'){e.preventDefault();board.redo();return}if((e.ctrlKey||e.metaKey)&&key==='s'){e.preventDefault();saveNow().catch(fail);return}if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();board.remove();return}const map={v:'select',p:'pen',r:'rect',o:'ellipse',a:'arrow',t:'text',n:'sticky',e:'eraser',h:'pan'};if(map[key])board.setTool(map[key])});
+document.addEventListener('keyup',e=>{if(e.code==='Space')board.space=false});window.addEventListener('blur',()=>board.space=false);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(state.pollTimer);else if(state.room&&!state.paused&&!state.demo){refresh().catch(fail);schedulePoll()}});
+window.addEventListener('beforeunload',e=>{if(state.dirty){e.preventDefault();e.returnValue=''}});
+try{const saved=JSON.parse(sessionStorage.getItem('bootcamp_session')||'null');if(saved?.token&&saved.user){state.token=saved.token;state.user=saved.user;enter(saved.user.roomId).catch(e=>{state.user=null;state.token='';sessionStorage.removeItem('bootcamp_session');$('workspace').hidden=true;$('welcome').hidden=false;$('loginError').textContent=e.message})}}catch{}
