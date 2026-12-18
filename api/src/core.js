@@ -1,6 +1,6 @@
 'use strict';
 const crypto = require('node:crypto');
-const T = Object.freeze({rooms:'classrooms',boards:'boards',messages:'messages',teachers:'teachers'});
+const T = Object.freeze({rooms:'classrooms',boards:'boards',messages:'messages',teachers:'teachers',hands:'hand_raises'});
 const COLLECTION = 'board_scenes';
 const MAX_SCENE = 800_000, MAX_FILE = 5*1024*1024;
 class AppError extends Error { constructor(status,message){super(message);this.status=status;} }
@@ -65,7 +65,7 @@ function makeApp(db, config){
   }
   const teacher=u=>{if(u.role!=='teacher')fail(403,'Teacher access required.')};
   const admin=u=>{if(u.role!=='admin')fail(403,'Administrator access required.')};
-  const roomView=(r,u)=>({id:r.id,title:r.title,chat_enabled:!!r.chat_enabled,...(u.role==='teacher'?{code:codeFor(r.id)}:{})});
+  const roomView=(r,u)=>({id:r.id,title:r.title,chat_enabled:!!r.chat_enabled,active_board_id:r.active_board_id||null,...(u.role==='teacher'?{code:codeFor(r.id)}:{})});
   async function room(u,roomId){
     checkedId(roomId);if(u.role==='student'&&u.roomId!==roomId)fail(403,'You are not a member of this classroom.');
     const rows=await db.select(T.rooms,{id:roomId},{limit:1});if(!rows.length||rows[0].deleting)fail(404,'Classroom not found.');if(u.role==='teacher'&&rows[0].teacher_id!==u.sub)fail(403,'You do not own this classroom.');return rows[0];
@@ -92,13 +92,16 @@ function makeApp(db, config){
   const pollCache=new Map();
   function invalidate(roomId){pollCache.delete(roomId)}
   async function pollData(roomId,r){
-    const prev=pollCache.get(roomId);if(prev&&Date.now()-prev.time<5000)return prev.promise;
-    if(pollCache.size>500)pollCache.clear();
-    const promise=Promise.all([
-      db.select(T.boards,{classroom_id:roomId},{orderBy:'updated_at',order:'desc',limit:100}),
-      db.select(T.messages,{classroom_id:roomId},{orderBy:'sequence',order:'desc',limit:80})
-    ]).then(([boards,msgs])=>({boards:boards.filter(b=>!b.deleting).map(viewBoard),messages:msgs.reverse(),chat_enabled:!!r.chat_enabled}));
-    pollCache.set(roomId,{time:Date.now(),promise});try{return await promise}catch(e){pollCache.delete(roomId);throw e}
+    // Always read current board metadata from MongoDB; instance-local caches can miss a save made elsewhere.
+    let prev=pollCache.get(roomId);
+    if(!prev||Date.now()-prev.time>=2000){
+      if(pollCache.size>500)pollCache.clear();
+      const promise=db.select(T.messages,{classroom_id:roomId},{orderBy:'sequence',order:'desc',limit:80});
+      prev={time:Date.now(),promise};pollCache.set(roomId,prev);
+      promise.catch(()=>{if(pollCache.get(roomId)===prev)pollCache.delete(roomId)});
+    }
+    const [boards,msgs]=await Promise.all([db.select(T.boards,{classroom_id:roomId},{orderBy:'updated_at',order:'desc',limit:100}),prev.promise]);
+    return {boards:boards.filter(b=>!b.deleting).map(viewBoard),messages:[...msgs].reverse(),chat_enabled:!!r.chat_enabled};
   }
   return async function handle(action,body={},auth='',ip='unknown'){
     if(action==='health')return {ok:true};
@@ -198,7 +201,7 @@ function makeApp(db, config){
           return {board:viewBoard(b),objects};
         }
         await db.update(T.boards,{id:boardId,classroom_id:roomId},{deleting:true});invalidate(roomId);
-        await db.purgeBoard(roomId,boardId);return {ok:true};
+        await db.purgeBoard(roomId,boardId);await db.update(T.rooms,{id:roomId,active_board_id:boardId},{active_board_id:null});return {ok:true};
       }
       fail(404,'Unknown administrator operation.');
     }
@@ -214,7 +217,27 @@ function makeApp(db, config){
     }
     const roomId=checkedId(body.roomId);
     if(action==='poll'){
-      const r=await room(u,roomId);const data=await pollData(roomId,r);return {room:roomView(r,u),...data,chat_enabled:!!r.chat_enabled};
+      const r=await room(u,roomId);
+      const [data,hands]=await Promise.all([pollData(roomId,r),db.select(T.hands,u.role==='teacher'?{classroom_id:roomId}:{classroom_id:roomId,student_id:u.sub},{orderBy:'raised_at',order:'asc',limit:u.role==='teacher'?100:1})]);
+      return {room:roomView(r,u),...data,chat_enabled:!!r.chat_enabled,
+        ...(u.role==='teacher'?{hands:hands.map(h=>({student_id:h.student_id,name:h.name,raised_at:h.raised_at}))}:{handRaised:hands.length>0})};
+    }
+    if(action==='hand'){
+      if(u.role!=='student')fail(403,'Student access required.');
+      await room(u,roomId);rate(u.sub,'hand',20);
+      if(typeof body.raised!=='boolean')fail(400,'Invalid hand status.');
+      await db.setHand(roomId,u.sub,u.name,body.raised);
+      // If the classroom was deleted concurrently, clean up the newly inserted hand.
+      try{await room(u,roomId)}catch(e){if(e.status===404)await db.setHand(roomId,u.sub,u.name,false);throw e}
+      return {raised:body.raised};
+    }
+    if(action==='dismiss-hand'){
+      teacher(u);await room(u,roomId);
+      await db.setHand(roomId,checkedId(body.studentId),'',false);return {ok:true};
+    }
+    if(action==='present-board'){
+      teacher(u);const b=await board(u,roomId,body.boardId);
+      await db.update(T.rooms,{id:roomId,teacher_id:u.sub,deleting:{ne:true}},{active_board_id:b.id});return {ok:true};
     }
     if(action==='older'){
       await room(u,roomId);const before=Number(body.before);
@@ -223,7 +246,7 @@ function makeApp(db, config){
     }
     if(action==='create-board'){
       teacher(u);await room(u,roomId);const b={id:id(),classroom_id:roomId,title:string(body.title,100,'board title'),scene_doc_id:'pending',revision:0,updated_at:now()};
-      await db.insert(T.boards,b);try{await room(u,roomId)}catch(e){if([403,404].includes(e.status))await db.purgeBoard(roomId,b.id);throw e}invalidate(roomId);return {board:viewBoard(b),objects:[]};
+      await db.insert(T.boards,b);try{await room(u,roomId)}catch(e){if([403,404].includes(e.status))await db.purgeBoard(roomId,b.id);throw e}await db.update(T.rooms,{id:roomId,teacher_id:u.sub,deleting:{ne:true}},{active_board_id:b.id});invalidate(roomId);return {board:viewBoard(b),objects:[]};
     }
     if(action==='board'){
       let b=await board(u,roomId,body.boardId);let objects=await loadScene(b);

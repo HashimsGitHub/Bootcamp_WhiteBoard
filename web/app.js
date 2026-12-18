@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const inviteCodeFromUrl=()=>{const code=new URLSearchParams(location.hash.slice(1)).get('join')?.toUpperCase()||'';return /^[A-Z0-9_-]{12}$/.test(code)?code:''};
-let joinInvite=inviteCodeFromUrl(),inviteLink='';
+const joinInvite=inviteCodeFromUrl();let inviteLink='';
 function askDialog({title,message='',label='',value='',submit='OK',danger=false,password=false}){
   return new Promise(resolve=>{
     const dialog=$('actionDialog'),input=$('actionInput'),form=$('actionForm'),button=$('actionSubmit'),cancel=$('actionCancel');
@@ -29,13 +29,13 @@ $('copyInviteCode').onclick=async()=>{try{await navigator.clipboard.writeText($(
 $('copyInviteLink').onclick=async()=>{try{await navigator.clipboard.writeText(inviteLink);inviteFeedback('Join link copied.')}catch{inviteFeedback('Clipboard unavailable. Scan the QR code or copy the classroom code instead.')}};
 $('closeInvite').onclick=()=>$('inviteDialog').close();
 $('inviteCode').onclick=()=>$('inviteCode').select();
-const state={user:null,token:'',demo:false,rooms:[],room:null,boards:[],current:null,revision:0,dirty:false,saving:null,saveTimer:null,pollTimer:null,pollBusy:false,paused:false,messages:[],codeMode:false,mode:'student',switching:false,epoch:0};
+const state={user:null,token:'',demo:false,rooms:[],room:null,boards:[],current:null,revision:0,dirty:false,saving:null,saveTimer:null,pollTimer:null,pollBusy:false,paused:false,messages:[],codeMode:false,mode:'student',switching:false,epoch:0,followTeacher:true,hands:[],handRaised:false,handsOpen:true,handBusy:false,handVersion:0,chatSending:false};
 const DEMO_ROOM='00000000-0000-4000-8000-000000000001',DEMO_BOARD='00000000-0000-4000-8000-000000000002';
 const localDemo=()=>{try{return JSON.parse(localStorage.getItem('bootcamp_demo_v1'))||{boards:[{id:DEMO_BOARD,title:'Demo whiteboard',revision:0,objects:[]}],messages:[]}}catch{return {boards:[{id:DEMO_BOARD,title:'Demo whiteboard',revision:0,objects:[]}],messages:[]}}};
 let demoData,toastTimer;
 function toast(text){$('toast').textContent=text;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,5500)}
 function sync(text,kind=''){ $('syncText').textContent=text;$('syncLabel').className='sync-label '+kind;$('boardStatus').textContent=text; }
-function fail(e){toast(e.message||'Something went wrong.');if(e.status===429){state.paused=true;clearTimeout(state.pollTimer);sync('Request limit reached — refresh paused','error-state')}else if(e.status===401&&state.user&&!state.demo){toast('Session expired. Export any unsaved board before signing in again.');sync('Session expired','error-state')}else sync(e.message||'Request failed','error-state')}
+function fail(e){toast(e.message||'Something went wrong.');if(e.status===429){sync('Request limit reached — will retry','warn')}else if(e.status===401&&state.user&&!state.demo){toast('Session expired. Export any unsaved board before signing in again.');sync('Session expired','error-state')}else sync(e.message||'Request failed','error-state')}
 const teacher=()=>state.user?.role==='teacher';
 const editable=()=>teacher()&&!!state.current&&!state.switching;
 const board=new Whiteboard($('canvas'),()=>markDirty(),editable);
@@ -58,12 +58,17 @@ function demoApi(action,b){
 }
 async function api(action,body={},binary=false){
   if(state.demo)return demoApi(action,body);
-  const resp=await fetch('/api/classroom/'+action,{method:'POST',headers:{'Content-Type':'application/json',...(state.token?{'X-Bootcamp-Session':state.token}:{})},body:JSON.stringify(body),cache:'no-store'});
+  const signal=(action==='poll'||action==='board')&&typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'?AbortSignal.timeout(15000):undefined;
+  const resp=await fetch('/api/classroom/'+action,{method:'POST',signal,headers:{'Content-Type':'application/json',...(state.token?{'X-Bootcamp-Session':state.token}:{})},body:JSON.stringify(body),cache:'no-store'});
   if(resp.ok&&binary)return resp.blob();
   let result;try{result=await resp.json()}catch{throw Error('Classroom API is unavailable. Check Azure deployment and app settings, or use local demo.')}
   if(!resp.ok){const error=Error(result.error||'Request failed.');error.status=resp.status;throw error}return result;
 }
 function showMode(mode){
+  if(joinInvite)mode='student';
+  $('loginModes').hidden=!!joinInvite;$('loginDemo').hidden=!!joinInvite;$('teacherTab').hidden=!!joinInvite;$('adminTab').hidden=!!joinInvite;
+  $('loginIntro').textContent=joinInvite?'Enter your name to join the classroom.':'Join a classroom, sign in as a teacher, or manage the platform.';
+  $('credential').readOnly=!!joinInvite;
   state.mode=mode;const student=mode==='student',admin=mode==='admin',register=mode==='register';
   $('studentTab').classList.toggle('active',student);$('teacherTab').classList.toggle('active',!student&&!admin);$('adminTab').classList.toggle('active',admin);
   $('nameLabel').hidden=admin;$('name').hidden=admin;$('name').required=!admin;
@@ -80,7 +85,7 @@ $('teacherTab').onclick=()=>showMode('teacher');$('studentTab').onclick=()=>show
 $('registerToggle').onclick=()=>showMode(state.mode==='register'?'teacher':'register');
 $('loginForm').onsubmit=async e=>{
   e.preventDefault();$('loginButton').disabled=true;$('loginError').textContent='';$('loginNotice').hidden=true;
-  const mode=state.mode;
+  const mode=joinInvite?'student':state.mode;
   try{
     const action={student:'join',teacher:'login',register:'register',admin:'admin-login'}[mode];
     const result=await api(action,{name:$('name').value.trim(),[mode==='student'?'code':'password']:$('credential').value});
@@ -89,12 +94,12 @@ $('loginForm').onsubmit=async e=>{
       $('loginNotice').textContent=result.message||'Your account is awaiting administrator approval. Sign in once it has been approved.';
       $('loginNotice').hidden=false;return;
     }
-    state.user=result.user;state.token=result.token;sessionStorage.setItem('bootcamp_session',JSON.stringify({user:state.user,token:state.token}));$('credential').value='';
-    await enter(result.room?.id);if(joinInvite){joinInvite='';history.replaceState(history.state,'',location.pathname+location.search)}
+    state.user=result.user;state.token=result.token;sessionStorage.setItem('bootcamp_session',JSON.stringify({user:state.user,token:state.token,invite:joinInvite}));$('credential').value='';
+    await enter(result.room?.id);
   }catch(err){$('loginError').textContent=err.message;state.user=null;state.token='';sessionStorage.removeItem('bootcamp_session');$('welcome').hidden=false;$('workspace').hidden=true;$('adminPanel').hidden=true}
   finally{$('loginButton').disabled=false}
 };
-$('demoButton').onclick=async()=>{state.demo=true;demoData=localDemo();state.user={name:'Demo teacher',role:'teacher'};try{await enter(DEMO_ROOM)}catch(e){fail(e)}};
+$('demoButton').onclick=async()=>{if(joinInvite)return;state.demo=true;demoData=localDemo();state.user={name:'Demo teacher',role:'teacher'};try{await enter(DEMO_ROOM)}catch(e){fail(e)}};
 function updateRole(){
   document.querySelectorAll('.teacher-only').forEach(el=>el.hidden=!teacher());
   for(const btn of document.querySelectorAll('[data-tool]'))btn.hidden=!teacher()&&btn.dataset.tool!=='pan';
@@ -102,6 +107,7 @@ function updateRole(){
   $('viewOnly').hidden=teacher();$('createClass').hidden=!teacher()||state.demo;$('joinCode').hidden=!teacher()||state.demo||!state.room;$('attach').hidden=!teacher()||state.demo;$('chatEnabled').parentElement.parentElement.hidden=!teacher()||state.demo;
   $('displayName').textContent=state.user?.name||'';$('avatar').textContent=(state.user?.name||'?').charAt(0).toUpperCase();$('modeLabel').textContent=state.demo?'Local demo · browser only':'Classroom';
   if(!teacher())board.setTool('pan');
+  renderHands();updateFollowButton();
 }
 async function enter(preferred){
   $('welcome').hidden=true;state.paused=false;state.epoch++;
@@ -114,62 +120,104 @@ async function enter(preferred){
 function fillRooms(){ $('classSelect').replaceChildren();const placeholder=new Option(state.rooms.length?'Select classroom':'No classrooms','');placeholder.disabled=true;$('classSelect').append(placeholder);state.rooms.forEach(r=>$('classSelect').append(new Option(r.title,r.id)));$('classSelect').value=state.room?.id||''}
 function fillBoards(){ $('boardSelect').replaceChildren(new Option(state.boards.length?'Select whiteboard':'No whiteboards',''));for(const b of state.boards)$('boardSelect').append(new Option(b.title,b.id));$('boardSelect').value=state.current?.id||'';['newBoard'].forEach(x=>$(x).disabled=!state.room);['saveBoard','exportJson','exportPng','importJson','clearBoard'].forEach(x=>$(x).disabled=!state.current)}
 function showEmpty(title,copy,action){$('canvasEmpty').hidden=false;$('emptyTitle').textContent=title;$('emptyText').textContent=copy;$('emptyAction').textContent=action;$('emptyAction').hidden=!teacher();$('emptyAction').onclick=()=>state.room?createBoard():createClass()}
-function clearCurrent(){state.current=null;state.revision=0;state.dirty=false;clearTimeout(state.saveTimer);board.setObjects([]);fillBoards()}
+function clearCurrent(){state.current=null;state.revision=0;state.dirty=false;clearTimeout(state.saveTimer);state.saveTimer=null;board.setObjects([]);fillBoards()}
 async function guardedSwitch(fn){if(state.switching)return;state.switching=true;try{if(state.dirty||state.saving){await saveNow();if(state.dirty){toast('Board is not saved. Export JSON or save before switching.');return}}await fn()}catch(e){fail(e)}finally{state.switching=false;fillRooms();fillBoards()}}
 async function openRoom(roomId){
-  clearTimeout(state.pollTimer);state.epoch++;state.room=state.rooms.find(r=>r.id===roomId)||{id:roomId};state.messages=[];state.boards=[];clearCurrent();fillRooms();renderMessages();sync('Loading classroom');updateRole();
+  clearTimeout(state.pollTimer);state.epoch++;state.room=state.rooms.find(r=>r.id===roomId)||{id:roomId};state.messages=[];state.boards=[];state.followTeacher=true;state.hands=[];state.handRaised=false;state.handVersion++;clearCurrent();fillRooms();renderMessages();sync('Loading classroom');updateRole();
   if(state.pollBusy){for(let i=0;i<40&&state.pollBusy;i++)await new Promise(resolve=>setTimeout(resolve,250))}
   await refresh(true);schedulePoll();
 }
-function schedulePoll(){clearTimeout(state.pollTimer);if(state.paused||state.demo||!state.room||document.hidden)return;state.pollTimer=setTimeout(async()=>{try{await refresh()}catch(e){fail(e)}finally{schedulePoll()}},state.pollBusy?18000:12000)}
+function schedulePoll(delay=3000){clearTimeout(state.pollTimer);if(state.paused||state.demo||!state.room||document.hidden)return;state.pollTimer=setTimeout(async()=>{let next=3000;try{await refresh()}catch(e){fail(e);next=10000;if(e.status===401||e.status===403||e.status===404)state.paused=true}finally{schedulePoll(next)}},state.pollBusy?Math.max(delay,5000):delay)}
 async function refresh(force=false){
-  if(!state.room||state.pollBusy||state.paused&&!force)return;
-  state.pollBusy=true;const epoch=state.epoch,roomId=state.room.id;
-  try{const data=await api('poll',{roomId});if(epoch!==state.epoch||state.room?.id!==roomId)return;
-    state.room=data.room;state.boards=data.boards;if(state.current&&!state.boards.some(b=>b.id===state.current.id)&&!state.dirty&&!state.saving)clearCurrent();fillBoards();$('chatSubtitle').textContent=state.room.title;$('chatEnabled').checked=!!data.chat_enabled;$('joinCode').hidden=!teacher()||state.demo;$('joinCode').textContent='Code / QR';$('joinCode').disabled=!state.room.code;
+  if(!state.room||state.pollBusy||state.paused&&!force||state.switching&&!force)return;
+  state.pollBusy=true;const epoch=state.epoch,roomId=state.room.id,handVersion=state.handVersion,boardRequest=state.boardRequest;
+  try{const data=await api('poll',{roomId});if(epoch!==state.epoch||state.room?.id!==roomId||state.switching&&!force||boardRequest!==state.boardRequest)return;
+    state.room=data.room;state.boards=data.boards;
+    if(handVersion===state.handVersion){if(teacher()){const before=new Set(state.hands.map(h=>h.student_id));state.hands=data.hands||[];const newHands=state.hands.filter(h=>!before.has(h.student_id));if(newHands.length){state.handsOpen=true;toast(newHands.length===1?newHands[0].name+' raised a hand':newHands.length+' students raised their hands')}}else state.handRaised=!!data.handRaised;renderHands()}
+    if(state.current&&!state.boards.some(b=>b.id===state.current.id)&&!state.dirty&&!state.saving)clearCurrent();fillBoards();$('chatSubtitle').textContent=state.room.title;$('chatEnabled').checked=!!data.chat_enabled;$('joinCode').hidden=!teacher()||state.demo;$('joinCode').textContent='Code / QR';$('joinCode').disabled=!state.room.code;
     const incoming=data.messages||[];const min=incoming.length?Number(incoming[0].sequence):Infinity;const older=incoming.length>=80?state.messages.filter(m=>Number(m.sequence)<min):[];state.messages=[...older,...incoming];renderMessages();
-    $('olderMessages').hidden=state.demo||state.messages.length<80;$('message').disabled=!teacher()&&!data.chat_enabled;$('sendMessage').disabled=$('message').disabled;$('chatHint').textContent=$('message').disabled?'The teacher has paused student messages.':'Share links, notes or code.';
-    if(!state.current){if(state.boards.length)await openBoard(state.boards[0].id,epoch);else{showEmpty(teacher()?'Create a whiteboard':'Waiting for the teacher','Select a board when it becomes available.','Create board');sync('No boards yet');}}
-    else if(!teacher()){const meta=state.boards.find(b=>b.id===state.current.id);if(meta&&meta.revision!==state.revision)await openBoard(meta.id,epoch,true)}
+    $('olderMessages').hidden=state.demo||state.messages.length<80;$('message').disabled=!teacher()&&!data.chat_enabled;$('sendMessage').disabled=$('message').disabled||state.chatSending;$('chatHint').textContent=$('message').disabled?'The teacher has paused student messages.':'Enter to send · Shift+Enter for a new line.';
+    const active=state.boards.find(b=>b.id===state.room.active_board_id)||state.boards[0];
+    const desired=!teacher()&&state.followTeacher?active:state.boards.find(b=>b.id===state.current?.id)||active;
+    if(!desired){showEmpty(teacher()?'Create a whiteboard':'Waiting for the teacher','Select a board when it becomes available.','Create board');sync('No boards yet')}
+    else if(!state.current||state.current.id!==desired.id){
+      if(!state.switching||force)await openBoard(desired.id,epoch);
+    }else if(!teacher()&&Number(desired.revision)!==Number(state.revision)&&!state.switching){
+      await openBoard(desired.id,epoch,true);
+    }
     if(state.current&&!state.dirty&&!state.saving)sync(state.demo?'Saved locally':'Connected · saved');
   }finally{state.pollBusy=false}
 }
 async function openBoard(boardId,epoch=state.epoch,quiet=false){
   if(!boardId||!state.room)return;const roomId=state.room.id,old=state.current?.id;
-  const response=await api('board',{roomId,boardId});if(epoch!==state.epoch||roomId!==state.room?.id)return;
-  state.current=response.board;state.revision=response.board.revision;state.dirty=false;state.recovering=false;board.setObjects(response.objects);if(old!==boardId&&!quiet)board.fit();$('canvasEmpty').hidden=true;fillBoards();
+  const request=(state.boardRequest||0)+1;state.boardRequest=request;
+  const response=await api('board',{roomId,boardId});if(epoch!==state.epoch||roomId!==state.room?.id||request!==state.boardRequest)return;
+  if(teacher()&&!state.demo&&!quiet)await api('present-board',{roomId,boardId});
+  if(epoch!==state.epoch||roomId!==state.room?.id||request!==state.boardRequest)return;
+  state.current=response.board;state.revision=Number(response.board.revision);state.dirty=false;state.recovering=false;board.setObjects(response.objects);if(!teacher()&&state.followTeacher||old!==boardId&&!quiet)board.fit();$('canvasEmpty').hidden=true;fillBoards();
   if(teacher()&&!quiet&&!state.demo){try{const draft=JSON.parse(localStorage.getItem(draftKey())||'null');if(draft&&draft.revision===state.revision&&await askDialog({title:'Recover draft',message:'Recover an unsaved local draft for this board?',submit:'Recover'})){board.setObjects(draft.objects);markDirty()}else if(draft&&draft.revision!==state.revision){sync('Older draft found; cloud version loaded','warn');if(await askDialog({title:'Older local draft',message:'A newer cloud revision exists. Download your older local draft as JSON?',submit:'Download'}))download(new Blob([JSON.stringify({format:'bootcamp-whiteboard-v1',title:state.current.title,objects:draft.objects})],{type:'application/json'}),safeName(state.current.title)+'-local-draft.json')}}catch{}}
 }
 const draftKey=()=>state.current?'bootcamp_wb_draft_'+state.current.id:'';
 function markDirty(){
   if(!teacher()||!state.current)return;state.dirty=true;state.generation=(state.generation||0)+1;sync('Unsaved changes','warn');
   if(!state.demo)try{localStorage.setItem(draftKey(),JSON.stringify({revision:state.revision,objects:board.objects}))}catch{toast('Local draft storage is full. Export JSON before leaving.')}
-  clearTimeout(state.saveTimer);if(!state.paused)state.saveTimer=setTimeout(()=>saveNow().catch(fail),2500);
+  if(!state.saveTimer&&!state.saving&&!state.paused)state.saveTimer=setTimeout(()=>{state.saveTimer=null;saveNow().catch(fail)},1000);
 }
 async function saveNow(){
-  clearTimeout(state.saveTimer);if(state.saving){await state.saving;if(state.dirty)return saveNow();return}
+  clearTimeout(state.saveTimer);state.saveTimer=null;if(state.saving){await state.saving;if(state.dirty)return saveNow();return}
   if(!state.current||!state.dirty||!teacher())return;
   const current=state.current.id,gen=state.generation,objects=board.clone(),revision=state.revision,roomId=state.room.id;
   if(new Blob([JSON.stringify(objects)]).size>800000){sync('Board exceeds 800 KB — export JSON','error-state');throw Error('Board is too large to save. Export JSON and split content into smaller boards.')}
   sync('Saving…','warn');
   state.saving=(async()=>{try{const r=await api('save',{roomId,boardId:current,objects,revision});if(state.current?.id!==current)return;state.current=r.board;state.revision=r.board.revision;state.dirty=state.generation!==gen;if(!state.demo){try{if(!state.dirty)localStorage.removeItem(draftKey());else localStorage.setItem(draftKey(),JSON.stringify({revision:state.revision,objects:board.objects}))}catch{}}sync(state.dirty?'Unsaved changes':state.demo?'Saved locally':'Saved to MongoDB',state.dirty?'warn':'');}
     catch(e){state.dirty=true;sync(e.status===409?'Save conflict — export JSON':'Save failed — export or retry','error-state');throw e}finally{state.saving=null}})();
-  await state.saving;if(state.dirty&&!state.paused)state.saveTimer=setTimeout(()=>saveNow().catch(fail),2500)
+  await state.saving;if(state.dirty&&!state.paused&&!state.saveTimer)state.saveTimer=setTimeout(()=>{state.saveTimer=null;saveNow().catch(fail)},1000)
 }
 async function createClass(){if(!teacher()||state.demo)return;const title=await askDialog({title:'Create classroom',label:'Classroom name',value:'AI Bootcamp',submit:'Create classroom'});if(!title?.trim())return;await guardedSwitch(async()=>{const r=await api('create',{title:title.trim()});state.rooms.unshift(r.room);await openRoom(r.room.id);toast('Classroom created. Open Code / QR to invite students.')})}
-async function createBoard(){if(!teacher()||!state.room)return;const title=await askDialog({title:'Create whiteboard',label:'Whiteboard name',value:'New lesson',submit:'Create board'});if(!title?.trim())return;await guardedSwitch(async()=>{const r=await api('create-board',{roomId:state.room.id,title:title.trim()});state.boards.unshift(r.board);state.current=r.board;state.revision=0;state.dirty=false;board.setObjects(r.objects);board.reset();$('canvasEmpty').hidden=true;fillBoards();sync('Board created')})}
+async function createBoard(){if(!teacher()||!state.room)return;const title=await askDialog({title:'Create whiteboard',label:'Whiteboard name',value:'New lesson',submit:'Create board'});if(!title?.trim())return;await guardedSwitch(async()=>{state.boardRequest=(state.boardRequest||0)+1;const r=await api('create-board',{roomId:state.room.id,title:title.trim()});state.boards.unshift(r.board);state.current=r.board;state.revision=0;state.dirty=false;board.setObjects(r.objects);board.reset();$('canvasEmpty').hidden=true;fillBoards();sync('Board created')})}
 $('createClass').onclick=createClass;$('newBoard').onclick=createBoard;
 $('classSelect').onchange=e=>{const value=e.target.value;guardedSwitch(()=>openRoom(value))};
-$('boardSelect').onchange=e=>{const value=e.target.value;guardedSwitch(()=>openBoard(value))};
+$('boardSelect').onchange=e=>{const value=e.target.value;if(!teacher()){state.followTeacher=false;updateFollowButton()}guardedSwitch(()=>openBoard(value))};
 $('saveBoard').onclick=()=>{state.paused=false;saveNow().then(schedulePoll).catch(fail)};
 $('exportJson').onclick=evidenceBackup;$('exportPng').onclick=async()=>{try{download(await board.png(),safeName(state.current?.title)+'.png')}catch(e){fail(e)}};
 $('joinCode').onclick=showInvite;
-$('signOut').onclick=async()=>{if(state.dirty||state.saving){try{await saveNow()}catch(e){if(!await askDialog({title:'Unsaved changes',message:'Unsaved changes remain. Leave anyway? Download JSON first if needed.',submit:'Leave anyway',danger:true}))return}}clearTimeout(state.pollTimer);clearTimeout(state.saveTimer);state.epoch++;state.user=null;state.room=null;state.current=null;state.token='';state.demo=false;state.dirty=false;state.paused=false;sessionStorage.removeItem('bootcamp_session');$('workspace').hidden=true;$('adminPanel').hidden=true;$('welcome').hidden=false;};
+$('signOut').onclick=async()=>{if(!teacher()&&state.handRaised&&state.room&&!state.demo)try{await api('hand',{roomId:state.room.id,raised:false})}catch{}if(state.dirty||state.saving){try{await saveNow()}catch(e){if(!await askDialog({title:'Unsaved changes',message:'Unsaved changes remain. Leave anyway? Download JSON first if needed.',submit:'Leave anyway',danger:true}))return}}clearTimeout(state.pollTimer);clearTimeout(state.saveTimer);state.saveTimer=null;state.epoch++;state.user=null;state.room=null;state.current=null;state.token='';state.demo=false;state.dirty=false;state.paused=false;sessionStorage.removeItem('bootcamp_session');$('workspace').hidden=true;$('adminPanel').hidden=true;$('welcome').hidden=false;if(joinInvite)showMode('student');};
 $('toggleChat').onclick=()=>{$('chatPanel').hidden=!$('chatPanel').hidden};$('closeChat').onclick=()=>{$('chatPanel').hidden=true};
 $('fullscreen').onclick=()=>{document.body.classList.toggle('present');toast('Presentation mode. Press Escape or tap Exit presentation.');$('exitPresent').hidden=!document.body.classList.contains('present')};
 $('exitPresent').onclick=()=>{document.body.classList.remove('present');$('exitPresent').hidden=true};
 function textWithLinks(text){const frag=document.createDocumentFragment(),parts=String(text).split(/(https?:\/\/[^\s<>]+)/g);for(const part of parts){if(/^https?:\/\//.test(part)){let url;try{url=new URL(part)}catch{}if(url&&(url.protocol==='http:'||url.protocol==='https:')){const a=document.createElement('a');a.href=url.href;a.textContent=part;a.target='_blank';a.rel='noopener noreferrer';frag.append(a);continue}}frag.append(document.createTextNode(part))}return frag}
 const element=(tag,cls,text)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(text!==undefined)el.textContent=text;return el};
+function updateFollowButton(){
+  $('followTeacher').hidden=teacher()||!state.room;
+  $('followTeacher').textContent=state.followTeacher?'Following teacher':'Follow teacher';
+  $('followTeacher').setAttribute('aria-pressed',String(state.followTeacher));
+}
+$('followTeacher').onclick=async()=>{if(teacher()||!state.room)return;state.followTeacher=!state.followTeacher;updateFollowButton();if(state.followTeacher)try{await refresh(true)}catch(e){fail(e)}};
+function renderHands(){
+  $('handControls').hidden=!state.room||state.demo;
+  $('raiseHand').hidden=teacher()||!state.room||state.demo;
+  $('raiseHand').disabled=state.handBusy;
+  $('raiseHand').textContent=state.handRaised?'✋ Lower hand':'✋ Raise hand';
+  $('raiseHand').setAttribute('aria-pressed',String(state.handRaised));
+  $('handNotice').hidden=!teacher()||!state.hands.length||state.demo;
+  $('handCount').textContent=state.hands.length+' raised hand'+(state.hands.length===1?'':'s');
+  $('handToggle').setAttribute('aria-expanded',String(state.handsOpen));$('handList').hidden=!state.handsOpen;
+  const list=$('handList');list.replaceChildren();
+  if(teacher())for(const hand of state.hands){const row=element('div','hand-row');row.append(element('span','',hand.name),adminButton('Dismiss',()=>dismissHand(hand)));list.append(row)}
+}
+$('handToggle').onclick=()=>{state.handsOpen=!state.handsOpen;renderHands()};
+$('raiseHand').onclick=async()=>{
+  if(state.handBusy||teacher()||!state.room||state.demo)return;
+  state.handBusy=true;state.handVersion++;renderHands();
+  const roomId=state.room.id,epoch=state.epoch;
+  try{const r=await api('hand',{roomId,raised:!state.handRaised});if(epoch!==state.epoch)return;state.handRaised=!!r.raised;toast(r.raised?'Hand raised. Your teacher will be notified.':'Hand lowered.')}
+  catch(e){fail(e)}finally{state.handBusy=false;state.handVersion++;renderHands()}
+};
+async function dismissHand(hand){
+  if(!teacher()||!state.room||state.handBusy)return;
+  state.handBusy=true;state.handVersion++;const epoch=state.epoch;
+  try{await api('dismiss-hand',{roomId:state.room.id,studentId:hand.student_id});if(epoch===state.epoch)state.hands=state.hands.filter(h=>h.student_id!==hand.student_id)}catch(e){fail(e)}finally{state.handBusy=false;state.handVersion++;renderHands()}
+}
 const manager={teachers:[],rooms:[],boards:[],selected:null,busy:false,pendingOnly:false,pendingCount:0,approvalTimer:null};
 function adminStatus(text,error=false){$('adminStatus').textContent=text;$('adminStatus').classList.toggle('error',error)}
 function adminButton(text,handler,danger=false){const btn=element('button','secondary'+(danger?' danger':''),text);btn.type='button';btn.onclick=handler;return btn}
@@ -306,8 +354,8 @@ function renderMessages(){
   if(nearBottom)scroll.scrollTop=scroll.scrollHeight;
 }
 $('olderMessages').onclick=async()=>{try{const first=state.messages[0];if(!first)return;const oldHeight=$('chatScroll').scrollHeight;const result=await api('older',{roomId:state.room.id,before:Number(first.sequence)});state.messages=[...result.messages,...state.messages];renderMessages();$('chatScroll').scrollTop=$('chatScroll').scrollHeight-oldHeight;$('olderMessages').hidden=result.messages.length<80}catch(e){fail(e)}};
-$('messageForm').onsubmit=async e=>{e.preventDefault();const text=$('message').value.trim();if(!text||!state.room)return;$('sendMessage').disabled=true;try{await api('message',{roomId:state.room.id,kind:state.codeMode?'code':'text',text});$('message').value='';await refresh();$('chatScroll').scrollTop=$('chatScroll').scrollHeight}catch(e){fail(e)}finally{$('sendMessage').disabled=$('message').disabled}};
-$('message').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();$('messageForm').requestSubmit()}});
+$('messageForm').onsubmit=async e=>{e.preventDefault();const text=$('message').value.trim();if(!text||!state.room||state.chatSending||$('message').disabled)return;state.chatSending=true;$('sendMessage').disabled=true;try{await api('message',{roomId:state.room.id,kind:state.codeMode?'code':'text',text});$('message').value='';await refresh();$('chatScroll').scrollTop=$('chatScroll').scrollHeight}catch(e){fail(e)}finally{state.chatSending=false;$('sendMessage').disabled=$('message').disabled}};
+$('message').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!e.repeat&&!state.chatSending&&!$('message').disabled)$('messageForm').requestSubmit()}});
 $('codeMode').onclick=()=>{state.codeMode=!state.codeMode;$('codeMode').classList.toggle('active',state.codeMode);$('codeMode').setAttribute('aria-pressed',String(state.codeMode));$('message').placeholder=state.codeMode?'Paste your code…':'Message the class…'};
 $('chatEnabled').onchange=async()=>{try{await api('settings',{roomId:state.room.id,enabled:$('chatEnabled').checked});await refresh()}catch(e){fail(e);$('chatEnabled').checked=!$('chatEnabled').checked}};
 $('attach').onclick=()=>$('attachInput').click();$('attachInput').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f||!state.room)return;if(f.size>5*1024*1024){toast('Attachment limit is 5 MB. Share a link for larger files.');return}try{toast('Uploading attachment…');const base64=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(f)});await api('upload',{roomId:state.room.id,name:f.name,base64});await refresh();toast('File shared.')}catch(err){fail(err)}};
@@ -321,5 +369,5 @@ document.addEventListener('keydown',e=>{if(document.querySelector('dialog[open]'
 document.addEventListener('keyup',e=>{if(e.code==='Space')board.space=false});window.addEventListener('blur',()=>board.space=false);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(state.pollTimer);else if(state.room&&!state.paused&&!state.demo){refresh().catch(fail);schedulePoll()}});
 window.addEventListener('beforeunload',e=>{if(state.dirty){e.preventDefault();e.returnValue=''}});
-if(joinInvite){showMode('student');$('name').focus()}
-try{const saved=JSON.parse(sessionStorage.getItem('bootcamp_session')||'null');if(!joinInvite&&saved?.token&&saved.user){state.token=saved.token;state.user=saved.user;enter(saved.user.roomId).catch(e=>{state.user=null;state.token='';sessionStorage.removeItem('bootcamp_session');$('workspace').hidden=true;$('welcome').hidden=false;$('loginError').textContent=e.message})}}catch{}
+showMode('student');if(joinInvite)$('name').focus();window.addEventListener('hashchange',()=>{if(inviteCodeFromUrl()!==joinInvite)location.reload()});
+try{const saved=JSON.parse(sessionStorage.getItem('bootcamp_session')||'null');if(saved?.token&&saved.user&&(!joinInvite||saved.user.role==='student'&&saved.invite===joinInvite)){state.token=saved.token;state.user=saved.user;enter(saved.user.roomId).catch(e=>{state.user=null;state.token='';sessionStorage.removeItem('bootcamp_session');$('workspace').hidden=true;$('welcome').hidden=false;$('loginError').textContent=e.message})}}catch{}

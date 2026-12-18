@@ -19,7 +19,7 @@ function frontend(origin='https://whiteboard.example',hash=''){
     return elements.get(id);
   };
   const ctx=vm.createContext({
-    setInterval:()=>1,clearInterval:()=>{},URL,URLSearchParams,location:{origin,hash},Whiteboard:class{},
+    setTimeout:(fn,ms)=>{const timer={fn,ms};return timer},clearTimeout:()=>{},setInterval:()=>1,clearInterval:()=>{},URL,URLSearchParams,location:{origin,hash},Whiteboard:class{constructor(){this.objects=[];this.fitCount=0}setObjects(objects){this.objects=objects}fit(){this.fitCount++}clone(){return this.objects}setTool(){}},
     Option:class{constructor(text,value){this.textContent=text;this.value=value}},document:{createElement:()=>({childNodes:[],append(...nodes){this.childNodes.push(...nodes)}}),getElementById:el,querySelector:()=>[...elements.values()].find(e=>e.open),querySelectorAll:()=>[],addEventListener(){}},
     window:{addEventListener(){}},sessionStorage:{getItem:()=>null,removeItem(){},setItem(){throw Error('unexpected session creation')}},navigator:{clipboard:{writeText:async value=>{ctx.copied=value}}},
   });
@@ -48,7 +48,7 @@ test('QR invite uses current domain and pre-fills student code',async()=>{
   await el('copyInviteLink').onclick();assert.equal(ctx.copied,'https://class.example.com/#join=ABCDEFGHIJ_-');
   await el('copyInviteCode').onclick();assert.equal(ctx.copied,'ABCDEFGHIJ_-');
   const student=frontend('https://class.example.com','#join=ABCDEFGHIJ_-');
-  assert.equal(student.el('credential').value,'ABCDEFGHIJ_-');assert.equal(student.run('state.mode'),'student');
+  assert.equal(student.el('credential').value,'ABCDEFGHIJ_-');assert.equal(student.run('state.mode'),'student');assert.equal(student.el('teacherTab').hidden,true);assert.equal(student.el('adminTab').hidden,true);assert.equal(student.el('loginDemo').hidden,true);student.run("showMode('teacher')");assert.equal(student.run('state.mode'),'student');
   const invalid=frontend('https://class.example.com','#join=abc');
   assert.equal(invalid.el('credential').value,'');
 });
@@ -86,4 +86,40 @@ test('pending approval notification and list provide explicit approve/reject act
   assert.equal(el('teacherListTitle').textContent,'Pending teachers');assert.equal(el('adminTeachers').childNodes.length,1);
   const buttons=el('adminTeachers').childNodes[0].childNodes[1].childNodes;
   assert.deepEqual(buttons.map(b=>b.textContent),['Approve','Reject']);
+});
+
+
+test('students refresh the active board revision and follow the teacher changing boards',async()=>{
+  const {el,ctx,run}=frontend();
+  let active='b1',revision=1,objects=[{type:'pen',id:'one'}],boards=[{id:'b1',title:'Lesson 1',revision}];
+  ctx.fetch=async(path,opts)=>({ok:true,json:async()=>path.endsWith('/poll')?{room:{id:'r',title:'Class',active_board_id:active},boards,messages:[],chat_enabled:true,handRaised:false}:{board:boards.find(b=>b.id===JSON.parse(opts.body).boardId),objects}});
+  run("state.user={role:'student',sub:'s'};state.room={id:'r'};state.current={id:'b1',revision:0};state.revision=0");
+  await run('refresh()');assert.equal(run('state.revision'),1);assert.equal(run('board.objects[0].id'),'one');
+  revision=2;boards=[{id:'b1',title:'Lesson 1',revision}];objects=[{type:'pen',id:'two'}];
+  await run('refresh()');assert.equal(run('state.revision'),2);assert.equal(run('board.objects[0].id'),'two');
+  active='b2';boards.push({id:'b2',title:'Lesson 2',revision:1});objects=[{type:'pen',id:'three'}];
+  await run('refresh()');assert.equal(run('state.current.id'),'b2');assert.equal(run('board.objects[0].id'),'three');assert.ok(run('board.fitCount')>=3);
+  run('state.followTeacher=false');active='b1';await run('refresh()');assert.equal(run('state.current.id'),'b2');
+});
+test('autosave timer is not postponed by repeated drawing actions',()=>{
+  const {run}=frontend();run("state.user={role:'teacher'};state.room={id:'r'};state.current={id:'b'};state.demo=true;markDirty()");
+  const first=run('state.saveTimer');assert.equal(first.ms,1000);run('markDirty();markDirty()');assert.equal(run('state.saveTimer'),first);
+});
+test('hand notifications show named students and student button toggles',async()=>{
+  const {el,ctx,run}=frontend();
+  run("state.user={role:'teacher'};state.room={id:'r'};state.hands=[{student_id:'s',name:'Student A'}];renderHands()");
+  assert.equal(el('handNotice').hidden,false);assert.equal(el('handCount').textContent,'1 raised hand');assert.equal(el('handList').childNodes[0].childNodes[0].textContent,'Student A');
+  run("state.user={role:'student'};state.hands=[];renderHands()");
+  ctx.fetch=async(p,opts)=>({ok:true,json:async()=>({raised:JSON.parse(opts.body).raised})});
+  await el('raiseHand').onclick();assert.equal(el('raiseHand').textContent,'✋ Lower hand');
+  await el('raiseHand').onclick();assert.equal(el('raiseHand').textContent,'✋ Raise hand');
+});
+test('chat Enter sends, Shift+Enter and composing Enter do not submit',()=>{
+  const {el}=frontend();let sends=0,prevented=0;
+  el('messageForm').requestSubmit=()=>sends++;
+  const event={key:'Enter',preventDefault(){prevented++}};
+  el('message').keydownListener(event);assert.equal(sends,1);assert.equal(prevented,1);
+  el('message').keydownListener({...event,shiftKey:true});el('message').keydownListener({...event,isComposing:true});
+  assert.equal(sends,1);assert.equal(prevented,1);
+  el('message').keydownListener({...event,repeat:true});assert.equal(sends,1);assert.equal(prevented,2);
 });

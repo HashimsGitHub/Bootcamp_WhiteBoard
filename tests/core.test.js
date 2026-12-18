@@ -131,3 +131,34 @@ test('pending and rejected applications cannot authenticate, assign classes or b
   await db.update(T.teachers,{id:pending.id},{approval_status:'pending'});
   await assert.rejects(call('classes',{},teacher.token),e=>e.status===401);
 });
+
+
+test('cross-instance polling reads fresh revisions and hand raises are scoped to a classroom',async()=>{
+  const db=memoryDB(),config={adminPassword:PASSWORD,secret:SECRET},a=makeApp(db,config),b=makeApp(db,config);
+  const req=(op,body,t)=>a(op,body,t?'Bearer '+t:'','live-test'),other=(op,body,t)=>b(op,body,t?'Bearer '+t:'','live-test');
+  const {token:t}=await approvedTeacher(req,'Live teacher');
+  const {room:r}=await req('create',{title:'Lesson'},t),{room:r2}=await req('create',{title:'Other'},t);
+  const {token:s}=await req('join',{name:'Student One',code:r.code}),{token:s2}=await req('join',{name:'Student Two',code:r2.code});
+  const {board:first}=await req('create-board',{roomId:r.id,title:'First'},t);
+  const {board:second}=await req('create-board',{roomId:r.id,title:'Second'},t);
+  await req('present-board',{roomId:r.id,boardId:first.id},t);
+  const before=await other('poll',{roomId:r.id},s);assert.equal(before.room.active_board_id,first.id);
+  assert.equal(before.boards.find(x=>x.id===first.id).revision,0);
+  await req('save',{roomId:r.id,boardId:first.id,revision:0,objects:[obj()]},t);
+  const after=await other('poll',{roomId:r.id},s);assert.equal(after.boards.find(x=>x.id===first.id).revision,1);
+  await req('present-board',{roomId:r.id,boardId:second.id},t);
+  assert.equal((await other('poll',{roomId:r.id},s)).room.active_board_id,second.id);
+  await assert.rejects(req('present-board',{roomId:r.id,boardId:first.id},s),e=>e.status===403);
+  await req('settings',{roomId:r.id,enabled:false},t);
+  await req('hand',{roomId:r.id,raised:true},s);await req('hand',{roomId:r.id,raised:true},s);
+  const teacherPoll=await other('poll',{roomId:r.id},t);assert.equal(teacherPoll.hands.length,1);assert.equal(teacherPoll.hands[0].name,'Student One');
+  assert.equal((await other('poll',{roomId:r.id},s)).handRaised,true);assert.equal((await other('poll',{roomId:r2.id},s2)).handRaised,false);
+  await assert.rejects(req('hand',{roomId:r.id,raised:true},s2),e=>e.status===403);
+  await assert.rejects(req('dismiss-hand',{roomId:r.id,studentId:teacherPoll.hands[0].student_id},s),e=>e.status===403);
+  await req('dismiss-hand',{roomId:r.id,studentId:teacherPoll.hands[0].student_id},t);
+  assert.equal((await other('poll',{roomId:r.id},s)).handRaised,false);
+  await req('hand',{roomId:r.id,raised:true},s);await req('hand',{roomId:r.id,raised:false},s);assert.equal((await other('poll',{roomId:r.id},t)).hands.length,0);
+  await req('hand',{roomId:r.id,raised:true},s);
+  const {token:admin}=await req('admin-login',{password:PASSWORD});
+  await req('admin-delete-class',{roomId:r.id},admin);assert.equal(db.tables[T.hands].length,0);
+});

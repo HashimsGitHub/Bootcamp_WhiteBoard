@@ -49,6 +49,12 @@ function makeMongoAdapter(db){
       if(!Object.keys(where||{}).length)fail(400,'Delete filter required.');
       await collection(table).deleteOne(mongoFilter(where));return {success:true};
     })},
+    async setHand(roomId,studentId,name,raised){return operation(async()=>{
+      const filter={classroom_id:roomId,student_id:studentId};
+      if(!raised){await collection(T.hands).deleteOne(filter);return;}
+      const at=new Date();
+      await collection(T.hands).updateOne(filter,{$set:{name,raised_at:at,expires_at:new Date(at.getTime()+2*3600_000)}},{upsert:true});
+    })},
     async purgeBoard(roomId,boardId){return operation(async()=>{
       await collection(NAMES.scenes).deleteMany({board_id:boardId});
       await collection(T.boards).deleteOne({id:boardId,classroom_id:roomId});
@@ -59,6 +65,7 @@ function makeMongoAdapter(db){
       if(boards.length)await collection(NAMES.scenes).deleteMany({board_id:{$in:boards.map(b=>b.id)}});
       await collection(NAMES.scenes).deleteMany({classroom_id:roomId});
       await collection(T.messages).deleteMany({classroom_id:roomId});
+      await collection(T.hands).deleteMany({classroom_id:roomId});
       // Attachment filenames historically embed the classroom UUID, including orphaned files.
       await collection(NAMES.media).deleteMany({_id:new RegExp('^bootcamp_wb_'+roomId+'_')});
       await collection(T.boards).deleteMany({classroom_id:roomId});
@@ -90,6 +97,7 @@ async function ensureIndexes(db){
     db.collection(T.boards).createIndexes([{key:{id:1},unique:true},{key:{classroom_id:1,updated_at:-1}}]),
     db.collection(T.messages).createIndexes([{key:{message_id:1},unique:true},{key:{sequence:1},unique:true},{key:{classroom_id:1,sequence:-1}}]),
     db.collection(T.teachers).createIndexes([{key:{id:1},unique:true},{key:{name_key:1},unique:true},{key:{created_at:-1}},{key:{approval_status:1,created_at:-1}}]),
+    db.collection(T.hands).createIndexes([{key:{classroom_id:1,student_id:1},unique:true},{key:{classroom_id:1,raised_at:1}},{key:{expires_at:1},expireAfterSeconds:0}]),
     db.collection(NAMES.scenes).createIndexes([{key:{board_id:1}},{key:{classroom_id:1}}])
   ]);
 }

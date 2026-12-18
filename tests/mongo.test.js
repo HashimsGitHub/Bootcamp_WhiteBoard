@@ -20,7 +20,7 @@ function mockMongo(){
       async findOne(f,opts){return clean(rows.find(r=>matches(r,f)),opts)},
       async insertOne(doc){rows.push({...doc});return {acknowledged:true}},
       async updateMany(f,update){let n=0;for(const r of rows)if(matches(r,f)){Object.assign(r,update.$set);n++}return {matchedCount:n}},
-      async updateOne(f,update){const doc=rows.find(r=>matches(r,f));if(doc)Object.assign(doc,update.$set);return {matchedCount:doc?1:0}},
+      async updateOne(f,update,opts){let doc=rows.find(r=>matches(r,f));if(!doc&&opts?.upsert){doc={...f};rows.push(doc)}if(doc)Object.assign(doc,update.$set);return {matchedCount:doc?1:0}},
       async deleteMany(f){let n=0;for(let i=rows.length-1;i>=0;i--)if(matches(rows[i],f)){rows.splice(i,1);n++}return {deletedCount:n}},
       async deleteOne(f){const i=rows.findIndex(r=>matches(r,f));if(i>=0)rows.splice(i,1);return {deletedCount:i>=0?1:0}},
       async findOneAndUpdate(f,update,opts){let r=rows.find(x=>matches(x,f));if(!r&&opts.upsert){r={...f};rows.push(r)}if(!r)return null;for(const [k,v] of Object.entries(update.$inc))r[k]=(r[k]||0)+v;return {...r}}
@@ -72,7 +72,7 @@ test('Mongo connection configuration reuses pool, creates dedicated indexes, hid
   await mock.collection(T.teachers).insertOne({id:'legacy',active:true});
   await mock.collection(T.teachers).insertOne({id:'reviewed',active:true,approval_status:'approved'});
   const [a,b]=await Promise.all([connectMongo('mongodb+srv://example.invalid/','bootcamp_whiteboard',FakeClient),connectMongo('mongodb+srv://example.invalid/','bootcamp_whiteboard',FakeClient)]);
-  assert.equal(a,b);assert.equal(created,1);assert.equal(connected,1);assert.equal(mock.indexes.length,5);
+  assert.equal(a,b);assert.equal(created,1);assert.equal(connected,1);assert.equal(mock.indexes.length,6);
   const teachers=mock.data.get(T.teachers);assert.equal(teachers[0].approval_status,'pending');assert.equal(teachers[0].active,false);assert.equal(teachers[1].active,true);
 });
 test('Mongo cleanup deletes only the selected classroom and legacy/orphan attachments',async()=>{
@@ -91,4 +91,13 @@ test('Mongo cleanup deletes only the selected classroom and legacy/orphan attach
   assert.equal(mock.data.get('classrooms').length,1);assert.equal(mock.data.get('boards').length,1);
   assert.equal(mock.data.get('messages').length,1);assert.equal(mock.data.get('attachments').length,1);
   assert.deepEqual(mock.data.get('board_scenes').map(x=>x._id),['other-scene']);
+});
+
+test('Mongo raised hands are idempotent, scoped and cleaned up with their classroom',async()=>{
+  const mock=mockMongo(),store=makeMongoAdapter(mock);
+  await store.setHand('r','s','Student',true);await store.setHand('r','s','Student',true);await store.setHand('other','s','Student',true);
+  assert.equal(await store.count(T.hands,{classroom_id:'r'}),1);
+  await store.setHand('r','s','',false);assert.equal(await store.count(T.hands,{classroom_id:'r'}),0);
+  await store.setHand('r','s','Student',true);await store.purgeRoom('r');
+  assert.equal(await store.count(T.hands,{classroom_id:'r'}),0);assert.equal(await store.count(T.hands,{classroom_id:'other'}),1);
 });

@@ -1,4 +1,4 @@
-# AI Bootcamp Whiteboard v2.1
+# AI Bootcamp Whiteboard v2.2
 
 A simple classroom workspace for teaching AI: a native Canvas whiteboard, shared class chat and lesson resources. No student account or email required. A teacher creates a classroom and shares its access code. Students join, view lesson boards and send messages if enabled.
 
@@ -23,7 +23,7 @@ The live application uses Azure Static Web Apps managed Azure Functions and **Mo
 
 ## Classroom invites
 
-Teachers select **Code / QR** to display a classroom QR code, copy the class code, or copy a join link. Students scan the QR code with their phone camera, enter a display name and join. The QR is generated locally in the browser and uses the current website domain; no third-party QR service or database changes are needed. Share invite codes and QR links only with your class.
+Teachers select **Code / QR** to display a classroom QR code, copy the class code, or copy a join link. Students scan the QR code with their phone camera, enter a display name and join on a dedicated student-only screen. The QR is generated locally in the browser and uses the current website domain; no third-party QR service or database changes are needed. Share invite codes and QR links only with your class.
 
 ## Azure configuration (existing Static Web App)
 
@@ -46,10 +46,15 @@ After GitHub Actions succeeds, hard-refresh the website, log in as teacher, crea
 
 For a new deployment: Free plan, GitHub source, `main`, custom build, app location `web`, API location `api`, output location blank. In generated workflow, `skip_app_build: true` and `skip_api_build: false`. Node 22 Azure managed Functions are configured.
 
+## Classroom interaction
+
+Students can raise or lower a hand on the board even if student chat is disabled. Teachers see the named raised-hand notification on the canvas and can dismiss each request. Stale raised hands expire after approximately two hours. Chat uses Enter to send and Shift+Enter for a new line.
+
 ## MongoDB data model
 
 | Collection | Purpose |
 |---|---|
+| hand_raises | Temporary classroom-scoped raised hands; cleared by student, teacher, classroom deletion or TTL expiry |
 | teachers | Individual teacher identities, salted password hashes, approval and access status, session version |
 | classrooms | Classroom ID, title, join-code hash, teacher and chat settings |
 | boards | Board metadata and authoritative scene revision pointer |
@@ -74,7 +79,7 @@ The test server runs on http://127.0.0.1:4173 and uses in-memory storage only. R
 ## Limits and considerations
 
 - Atlas Free cluster has shared resources, storage and connection limits. Monitor database storage and active connections in Atlas. Images and file uploads count against storage.
-- Polls occur roughly every 12 seconds in visible tabs; the API caches board metadata and recent chat for five seconds per instance. Background polling pauses, and rate limits apply. Refresh/resume manually if needed.
+- Visible classroom tabs poll every three seconds (with error backoff). Board revisions are always read fresh; chat alone is cached for up to two seconds per instance. Completed drawing edits schedule a save within about one second without postponing saves during continuous drawing. Students follow the teacher’s selected board by default; they can select another board and use Follow teacher to return. Polling is near real time, not WebSocket streaming; latency depends on network and database response times. Background polling pauses, and rate limits apply.
 - Board scene limit: 800 KB and 1,500 objects, image files compressed before insertion. Attachment maximum 5 MB. Export JSON backups periodically.
 - Teacher edits, students view; simultaneous student drawing is not included.
 - Use a supervised classroom, nicknames and private room codes. No private messages. Pilot-level authentication and per-instance rate limiting are not comprehensive institutional identity or abuse-prevention controls.

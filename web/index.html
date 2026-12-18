@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>AI Bootcamp Whiteboard</title><link rel="stylesheet" href="style.css?v=2.1.1">
-<script defer src="board.js"></script><script defer src="qr.js?v=2.1.0"></script><script defer src="app.js?v=2.1.0"></script>
+<title>AI Bootcamp Whiteboard</title><link rel="stylesheet" href="style.css?v=2.2.0">
+<script defer src="board.js"></script><script defer src="qr.js?v=2.1.0"></script><script defer src="app.js?v=2.2.0"></script>
 </head>
 <body>
 <div id="toast" role="status" aria-live="polite" hidden></div>
@@ -15,12 +15,12 @@
     </div>
   </div>
   <div class="login-area">
-    <div class="login-card"><div class="eyebrow">AI BOOTCAMP</div><h2>Welcome to class</h2><p>Join a classroom, sign in as a teacher, or manage the platform.</p>
-      <div class="toggle" aria-label="Sign-in mode"><button id="studentTab" class="active">Student</button><button id="teacherTab">Teacher</button><button id="adminTab">Admin</button></div>
+    <div class="login-card"><div class="eyebrow">AI BOOTCAMP</div><h2>Welcome to class</h2><p id="loginIntro">Join a classroom, sign in as a teacher, or manage the platform.</p>
+      <div id="loginModes" class="toggle" aria-label="Sign-in mode"><button id="studentTab" class="active">Student</button><button id="teacherTab">Teacher</button><button id="adminTab">Admin</button></div>
       <form id="loginForm"><label for="name" id="nameLabel">Display name</label><input id="name" maxlength="60" required placeholder="Your name" autocomplete="nickname"><label id="credentialLabel" for="credential">Classroom code</label><input id="credential" required maxlength="160" placeholder="Enter the classroom code" autocomplete="off"><button class="primary" type="submit" id="loginButton">Join classroom</button><p id="loginNotice" class="login-notice" role="status" hidden></p><p id="loginError" class="error" role="alert"></p></form>
       <button id="registerToggle" class="text-button login-account-link" hidden>Create teacher account</button>
       <p class="login-foot">Students do not need an account or email address.</p>
-      <div class="login-demo">
+      <div id="loginDemo" class="login-demo">
         <button id="demoButton" class="text-button">Try a local whiteboard demo</button>
       </div>
     </div>
@@ -66,9 +66,16 @@
 </header>
 <main class="main">
   <div class="board-area">
-    <div class="board-top"><div class="board-title"><label for="boardSelect" class="tiny">Whiteboard</label><select id="boardSelect" aria-label="Select whiteboard"></select></div><button id="newBoard" class="secondary teacher-only">+ Board</button><div class="top-spacer"></div><span id="viewOnly" class="muted" hidden>View only</span><button id="saveBoard" class="secondary teacher-only" title="Save board now">Save</button><button id="exportJson" class="secondary" title="Export editable JSON">JSON</button><button id="exportPng" class="secondary" title="Export board image">PNG</button><button id="fullscreen" class="secondary" title="Toggle presentation mode">Present</button></div>
+    <div class="board-top"><div class="board-title"><label for="boardSelect" class="tiny">Whiteboard</label><select id="boardSelect" aria-label="Select whiteboard"></select></div><button id="newBoard" class="secondary teacher-only">+ Board</button><div class="top-spacer"></div><span id="viewOnly" class="muted" hidden>View only</span><button id="followTeacher" class="secondary" aria-pressed="true" hidden>Following teacher</button><button id="saveBoard" class="secondary teacher-only" title="Save board now">Save</button><button id="exportJson" class="secondary" title="Export editable JSON">JSON</button><button id="exportPng" class="secondary" title="Export board image">PNG</button><button id="fullscreen" class="secondary" title="Toggle presentation mode">Present</button></div>
     <div class="canvas-shell" id="canvasShell">
       <canvas id="canvas" aria-label="Whiteboard drawing canvas"></canvas>
+      <div id="handControls" class="hand-controls" hidden>
+        <button id="raiseHand" class="secondary hand-button" aria-pressed="false" hidden>✋ Raise hand</button>
+        <div id="handNotice" class="hand-notice" hidden>
+          <button id="handToggle" class="hand-toggle" aria-expanded="true" aria-controls="handList"><span aria-hidden="true">✋</span> <span id="handCount" aria-live="polite">0 raised hands</span></button>
+          <div id="handList" class="hand-list"></div>
+        </div>
+      </div>
       <div id="canvasEmpty" class="canvas-empty" hidden><span class="empty-icon">▧</span><h2 id="emptyTitle">Create a whiteboard</h2><p id="emptyText">Start with a blank board for your next lesson.</p><button class="primary teacher-only" id="emptyAction">Create board</button></div>
       <div class="tools" id="tools" aria-label="Drawing tools">
         <button data-tool="select" title="Select / move (V)" aria-label="Select"><svg viewBox="0 0 24 24"><path d="M5 3l14 10-7 1-4 7z"/></svg></button>
@@ -93,7 +100,7 @@
     <div class="chat-header"><div><h2>Class chat</h2><p id="chatSubtitle">Share with your classroom</p></div><button id="closeChat" class="icon-button" aria-label="Hide chat">×</button></div>
     <div class="chat-controls teacher-only"><label><input type="checkbox" id="chatEnabled" checked> Allow student messages</label></div>
     <div class="chat-scroll" id="chatScroll"><button id="olderMessages" class="text-button" hidden>Load older messages</button><div id="messages"></div></div>
-    <div class="chat-composer"><form id="messageForm"><label class="sr-only" for="message">Message</label><textarea id="message" rows="3" maxlength="10000" placeholder="Message the class…"></textarea><div class="composer-footer"><button id="attach" type="button" class="icon-button teacher-only" title="Share a file">＋</button><button id="codeMode" type="button" class="icon-button" title="Send as code" aria-pressed="false">&lt;/&gt;</button><div class="top-spacer"></div><button class="primary small" id="sendMessage" type="submit">Send ↗</button></div></form><p id="chatHint" class="muted">Share links, notes or code.</p></div>
+    <div class="chat-composer"><form id="messageForm"><label class="sr-only" for="message">Message</label><textarea id="message" rows="3" maxlength="10000" placeholder="Message the class…"></textarea><div class="composer-footer"><button id="attach" type="button" class="icon-button teacher-only" title="Share a file">＋</button><button id="codeMode" type="button" class="icon-button" title="Send as code" aria-pressed="false">&lt;/&gt;</button><div class="top-spacer"></div><button class="primary small" id="sendMessage" type="submit">Send ↗</button></div></form><p id="chatHint" class="muted">Enter to send · Shift+Enter for a new line.</p></div>
   </aside>
 </main>
 </section>
