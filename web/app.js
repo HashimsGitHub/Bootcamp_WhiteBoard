@@ -127,11 +127,13 @@ async function openRoom(roomId){
   if(state.pollBusy){for(let i=0;i<40&&state.pollBusy;i++)await new Promise(resolve=>setTimeout(resolve,250))}
   await refresh(true);schedulePoll();
 }
-function schedulePoll(delay=3000){clearTimeout(state.pollTimer);if(state.paused||state.demo||!state.room||document.hidden)return;state.pollTimer=setTimeout(async()=>{let next=3000;try{await refresh()}catch(e){fail(e);next=10000;if(e.status===401||e.status===403||e.status===404)state.paused=true}finally{schedulePoll(next)}},state.pollBusy?Math.max(delay,5000):delay)}
+const studentPollDelay=1200,teacherPollDelay=3000,saveDelay=300;
+const pollDelay=()=>teacher()?teacherPollDelay:studentPollDelay;
+function schedulePoll(delay=pollDelay()){clearTimeout(state.pollTimer);if(state.paused||state.demo||!state.room||document.hidden)return;state.pollTimer=setTimeout(async()=>{let next=pollDelay();try{await refresh()}catch(e){fail(e);next=10000;if(e.status===401||e.status===403||e.status===404)state.paused=true}finally{schedulePoll(next)}},state.pollBusy?Math.max(delay,1500):delay)}
 async function refresh(force=false){
   if(!state.room||state.pollBusy||state.paused&&!force||state.switching&&!force)return;
   state.pollBusy=true;const epoch=state.epoch,roomId=state.room.id,handVersion=state.handVersion,boardRequest=state.boardRequest;
-  try{const data=await api('poll',{roomId});if(epoch!==state.epoch||state.room?.id!==roomId||state.switching&&!force||boardRequest!==state.boardRequest)return;
+  try{const data=await api('poll',{roomId,...(!teacher()?{includeScene:true,followTeacher:state.followTeacher,knownBoardId:state.current?.id||null,knownRevision:Number(state.revision)}:{})});if(epoch!==state.epoch||state.room?.id!==roomId||state.switching&&!force||boardRequest!==state.boardRequest)return;
     state.room=data.room;state.boards=data.boards;
     if(handVersion===state.handVersion){if(teacher()){const before=new Set(state.hands.map(h=>h.student_id));state.hands=data.hands||[];const newHands=state.hands.filter(h=>!before.has(h.student_id));if(newHands.length){state.handsOpen=true;toast(newHands.length===1?newHands[0].name+' raised a hand':newHands.length+' students raised their hands')}}else state.handRaised=!!data.handRaised;renderHands()}
     if(state.current&&!state.boards.some(b=>b.id===state.current.id)&&!state.dirty&&!state.saving)clearCurrent();fillBoards();$('chatSubtitle').textContent=state.room.title;$('chatEnabled').checked=!!data.chat_enabled;$('joinCode').hidden=!teacher()||state.demo;$('joinCode').textContent='Code / QR';$('joinCode').disabled=!state.room.code;
@@ -141,12 +143,23 @@ async function refresh(force=false){
     const desired=!teacher()&&state.followTeacher?active:state.boards.find(b=>b.id===state.current?.id)||active;
     if(!desired){showEmpty(teacher()?'Create a whiteboard':'Waiting for the teacher','Select a board when it becomes available.','Create board');sync('No boards yet')}
     else if(!state.current||state.current.id!==desired.id){
-      if(!state.switching||force)await openBoard(desired.id,epoch);
+      if(!state.switching||force){
+        if(!teacher()&&data.snapshot?.board.id===desired.id)applyBoardSnapshot(data.snapshot,false);
+        else await openBoard(desired.id,epoch);
+      }
     }else if(!teacher()&&Number(desired.revision)!==Number(state.revision)&&!state.switching){
-      await openBoard(desired.id,epoch,true);
+      if(data.snapshot?.board.id===desired.id&&Number(data.snapshot.board.revision)>=Number(state.revision))applyBoardSnapshot(data.snapshot,true);
+      else await openBoard(desired.id,epoch,true);
     }
     if(state.current&&!state.dirty&&!state.saving)sync(state.demo?'Saved locally':'Connected · saved');
   }finally{state.pollBusy=false}
+}
+function applyBoardSnapshot(response,quiet){
+  const old=state.current?.id;
+  state.current=response.board;state.revision=Number(response.board.revision);state.dirty=false;state.recovering=false;
+  board.setObjects(response.objects);
+  if((!teacher()&&state.followTeacher)||(old!==response.board.id&&!quiet))board.fit();
+  $('canvasEmpty').hidden=true;fillBoards();
 }
 async function openBoard(boardId,epoch=state.epoch,quiet=false){
   if(!boardId||!state.room)return;const roomId=state.room.id,old=state.current?.id;
@@ -154,14 +167,14 @@ async function openBoard(boardId,epoch=state.epoch,quiet=false){
   const response=await api('board',{roomId,boardId});if(epoch!==state.epoch||roomId!==state.room?.id||request!==state.boardRequest)return;
   if(teacher()&&!state.demo&&!quiet)await api('present-board',{roomId,boardId});
   if(epoch!==state.epoch||roomId!==state.room?.id||request!==state.boardRequest)return;
-  state.current=response.board;state.revision=Number(response.board.revision);state.dirty=false;state.recovering=false;board.setObjects(response.objects);if(!teacher()&&state.followTeacher||old!==boardId&&!quiet)board.fit();$('canvasEmpty').hidden=true;fillBoards();
+  applyBoardSnapshot(response,quiet);
   if(teacher()&&!quiet&&!state.demo){try{const draft=JSON.parse(localStorage.getItem(draftKey())||'null');if(draft&&draft.revision===state.revision&&await askDialog({title:'Recover draft',message:'Recover an unsaved local draft for this board?',submit:'Recover'})){board.setObjects(draft.objects);markDirty()}else if(draft&&draft.revision!==state.revision){sync('Older draft found; cloud version loaded','warn');if(await askDialog({title:'Older local draft',message:'A newer cloud revision exists. Download your older local draft as JSON?',submit:'Download'}))download(new Blob([JSON.stringify({format:'bootcamp-whiteboard-v1',title:state.current.title,objects:draft.objects})],{type:'application/json'}),safeName(state.current.title)+'-local-draft.json')}}catch{}}
 }
 const draftKey=()=>state.current?'bootcamp_wb_draft_'+state.current.id:'';
 function markDirty(){
   if(!teacher()||!state.current)return;state.dirty=true;state.generation=(state.generation||0)+1;sync('Unsaved changes','warn');
   if(!state.demo)try{localStorage.setItem(draftKey(),JSON.stringify({revision:state.revision,objects:board.objects}))}catch{toast('Local draft storage is full. Export JSON before leaving.')}
-  if(!state.saveTimer&&!state.saving&&!state.paused)state.saveTimer=setTimeout(()=>{state.saveTimer=null;saveNow().catch(fail)},1000);
+  if(!state.saveTimer&&!state.saving&&!state.paused)state.saveTimer=setTimeout(()=>{state.saveTimer=null;saveNow().catch(fail)},saveDelay);
 }
 async function saveNow(){
   clearTimeout(state.saveTimer);state.saveTimer=null;if(state.saving){await state.saving;if(state.dirty)return saveNow();return}
@@ -171,7 +184,7 @@ async function saveNow(){
   sync('Saving…','warn');
   state.saving=(async()=>{try{const r=await api('save',{roomId,boardId:current,objects,revision});if(state.current?.id!==current)return;state.current=r.board;state.revision=r.board.revision;state.dirty=state.generation!==gen;if(!state.demo){try{if(!state.dirty)localStorage.removeItem(draftKey());else localStorage.setItem(draftKey(),JSON.stringify({revision:state.revision,objects:board.objects}))}catch{}}sync(state.dirty?'Unsaved changes':state.demo?'Saved locally':'Saved to MongoDB',state.dirty?'warn':'');}
     catch(e){state.dirty=true;sync(e.status===409?'Save conflict — export JSON':'Save failed — export or retry','error-state');throw e}finally{state.saving=null}})();
-  await state.saving;if(state.dirty&&!state.paused&&!state.saveTimer)state.saveTimer=setTimeout(()=>{state.saveTimer=null;saveNow().catch(fail)},1000)
+  await state.saving;if(state.dirty&&!state.paused&&!state.saveTimer)state.saveTimer=setTimeout(()=>{state.saveTimer=null;saveNow().catch(fail)},saveDelay)
 }
 async function createClass(){if(!teacher()||state.demo)return;const title=await askDialog({title:'Create classroom',label:'Classroom name',value:'AI Bootcamp',submit:'Create classroom'});if(!title?.trim())return;await guardedSwitch(async()=>{const r=await api('create',{title:title.trim()});state.rooms.unshift(r.room);await openRoom(r.room.id);toast('Classroom created. Open Code / QR to invite students.')})}
 async function createBoard(){if(!teacher()||!state.room)return;const title=await askDialog({title:'Create whiteboard',label:'Whiteboard name',value:'New lesson',submit:'Create board'});if(!title?.trim())return;await guardedSwitch(async()=>{state.boardRequest=(state.boardRequest||0)+1;const r=await api('create-board',{roomId:state.room.id,title:title.trim()});state.boards.unshift(r.board);state.current=r.board;state.revision=0;state.dirty=false;board.setObjects(r.objects);board.reset();$('canvasEmpty').hidden=true;fillBoards();sync('Board created')})}

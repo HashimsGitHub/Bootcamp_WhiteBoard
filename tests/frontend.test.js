@@ -103,7 +103,7 @@ test('students refresh the active board revision and follow the teacher changing
 });
 test('autosave timer is not postponed by repeated drawing actions',()=>{
   const {run}=frontend();run("state.user={role:'teacher'};state.room={id:'r'};state.current={id:'b'};state.demo=true;markDirty()");
-  const first=run('state.saveTimer');assert.equal(first.ms,1000);run('markDirty();markDirty()');assert.equal(run('state.saveTimer'),first);
+  const first=run('state.saveTimer');assert.equal(first.ms,300);run('markDirty();markDirty()');assert.equal(run('state.saveTimer'),first);
 });
 test('hand notifications show named students and student button toggles',async()=>{
   const {el,ctx,run}=frontend();
@@ -122,4 +122,22 @@ test('chat Enter sends, Shift+Enter and composing Enter do not submit',()=>{
   el('message').keydownListener({...event,shiftKey:true});el('message').keydownListener({...event,isComposing:true});
   assert.equal(sends,1);assert.equal(prevented,1);
   el('message').keydownListener({...event,repeat:true});assert.equal(sends,1);assert.equal(prevented,2);
+});
+
+
+test('student poll accepts updated scene directly, without a second board request',async()=>{
+  const {ctx,run}=frontend();
+  const requests=[];let revision=1;
+  ctx.fetch=async(path,opts)=>{
+    requests.push(path);assert.ok(path.endsWith('/poll'));
+    const body=JSON.parse(opts.body);assert.equal(body.includeScene,true);assert.equal(body.followTeacher,true);
+    const meta={id:'b',title:'Live',revision};
+    return {ok:true,json:async()=>({room:{id:'r',title:'Class',active_board_id:'b'},boards:[meta],messages:[],chat_enabled:true,handRaised:false,
+      ...(body.knownRevision!==revision?{snapshot:{board:meta,objects:[{id:'stroke-'+revision}]}}:{})})};
+  };
+  run("state.user={role:'student',sub:'s'};state.room={id:'r'};state.current={id:'b',revision:0};state.revision=0");
+  await run('refresh()');assert.equal(run('board.objects[0].id'),'stroke-1');
+  revision=2;await run('refresh()');assert.equal(run('board.objects[0].id'),'stroke-2');
+  await run('refresh()');assert.equal(requests.length,3);assert.equal(run('state.revision'),2);
+  assert.equal(run('pollDelay()'),1200);
 });

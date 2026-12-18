@@ -1,4 +1,4 @@
-# AI Bootcamp Whiteboard v2.2
+# AI Bootcamp Whiteboard v2.2.1
 
 A simple classroom workspace for teaching AI: a native Canvas whiteboard, shared class chat and lesson resources. No student account or email required. A teacher creates a classroom and shares its access code. Students join, view lesson boards and send messages if enabled.
 
@@ -79,7 +79,7 @@ The test server runs on http://127.0.0.1:4173 and uses in-memory storage only. R
 ## Limits and considerations
 
 - Atlas Free cluster has shared resources, storage and connection limits. Monitor database storage and active connections in Atlas. Images and file uploads count against storage.
-- Visible classroom tabs poll every three seconds (with error backoff). Board revisions are always read fresh; chat alone is cached for up to two seconds per instance. Completed drawing edits schedule a save within about one second without postponing saves during continuous drawing. Students follow the teacher’s selected board by default; they can select another board and use Follow teacher to return. Polling is near real time, not WebSocket streaming; latency depends on network and database response times. Background polling pauses, and rate limits apply.
+- Visible student tabs poll every 1.2 seconds, teacher tabs every three seconds (with error backoff). Board revisions are always read fresh; updated student scenes are included in the same poll response when needed. Immutable scene snapshots are briefly shared in a bounded per-instance cache, and chat is cached for up to two seconds. Completed drawing edits schedule a save after approximately 300 ms without postponing saves during continuous drawing. Students follow the teacher’s selected board by default; they can select another board and use Follow teacher to return. Polling is near real time, not WebSocket streaming; latency depends on network and database response times. Background polling pauses, and rate limits apply.
 - Board scene limit: 800 KB and 1,500 objects, image files compressed before insertion. Attachment maximum 5 MB. Export JSON backups periodically.
 - Teacher edits, students view; simultaneous student drawing is not included.
 - Use a supervised classroom, nicknames and private room codes. No private messages. Pilot-level authentication and per-instance rate limiting are not comprehensive institutional identity or abuse-prevention controls.

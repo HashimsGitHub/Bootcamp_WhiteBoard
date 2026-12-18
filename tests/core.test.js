@@ -162,3 +162,25 @@ test('cross-instance polling reads fresh revisions and hand raises are scoped to
   const {token:admin}=await req('admin-login',{password:PASSWORD});
   await req('admin-delete-class',{roomId:r.id},admin);assert.equal(db.tables[T.hands].length,0);
 });
+
+
+test('student polling includes only the changed, authorized board snapshot and shares immutable reads',async()=>{
+  const db=memoryDB(),config={adminPassword:PASSWORD,secret:SECRET},app=makeApp(db,config);
+  const call=(op,body,t)=>app(op,body,t?'Bearer '+t:'','fast-sync-test');
+  let sceneReads=0;const readScene=db.getScene;db.getScene=async id=>{sceneReads++;return readScene(id)};
+  const {token:t}=await approvedTeacher(call,'Fast sync teacher');
+  const {room:r}=await call('create',{title:'Live lesson'},t);
+  const {token:s}=await call('join',{name:'Student 1',code:r.code}),{token:s2}=await call('join',{name:'Student 2',code:r.code});
+  const {board:b}=await call('create-board',{roomId:r.id,title:'Board'},t);
+  const drawing=[obj()];await call('save',{roomId:r.id,boardId:b.id,revision:0,objects:drawing},t);
+  const body={roomId:r.id,includeScene:true,followTeacher:true,knownBoardId:b.id,knownRevision:0};
+  const first=await call('poll',body,s);assert.deepEqual(first.snapshot.objects,drawing);assert.equal(first.snapshot.board.revision,1);
+  const next=await call('poll',body,s2);assert.deepEqual(next.snapshot.objects,drawing);assert.equal(sceneReads,1);
+  const unchanged=await call('poll',{...body,knownRevision:1},s);assert.equal(unchanged.snapshot,undefined);assert.equal(sceneReads,1);
+  await call('save',{roomId:r.id,boardId:b.id,revision:1,objects:[]},t);
+  const cleared=await call('poll',{...body,knownRevision:1},s);assert.deepEqual(cleared.snapshot.objects,[]);assert.equal(cleared.snapshot.board.revision,2);
+  const {room:other}=await call('create',{title:'Different class'},t);
+  const {board:foreign}=await call('create-board',{roomId:other.id,title:'Private board'},t);
+  const result=await call('poll',{...body,followTeacher:false,knownBoardId:foreign.id,knownRevision:0},s);
+  assert.equal(result.snapshot.board.id,b.id);assert.notEqual(result.snapshot.board.id,foreign.id);
+});

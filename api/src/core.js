@@ -101,7 +101,19 @@ function makeApp(db, config){
       promise.catch(()=>{if(pollCache.get(roomId)===prev)pollCache.delete(roomId)});
     }
     const [boards,msgs]=await Promise.all([db.select(T.boards,{classroom_id:roomId},{orderBy:'updated_at',order:'desc',limit:100}),prev.promise]);
-    return {boards:boards.filter(b=>!b.deleting).map(viewBoard),messages:[...msgs].reverse(),chat_enabled:!!r.chat_enabled};
+    return {boardRows:boards.filter(b=>!b.deleting),messages:[...msgs].reverse(),chat_enabled:!!r.chat_enabled};
+  }
+  // Immutable scene snapshots can be shared by students on this function instance.
+  // The board metadata used to select a snapshot is still read fresh every poll.
+  const sceneCache=new Map();
+  async function pollScene(b){
+    if(Number(b.revision)===0)return [];
+    const key=b.scene_doc_id,hit=sceneCache.get(key);
+    if(hit&&Date.now()-hit.time<8000)return hit.promise;
+    if(sceneCache.size>=16)sceneCache.delete(sceneCache.keys().next().value);
+    const promise=loadScene(b),entry={time:Date.now(),promise};sceneCache.set(key,entry);
+    promise.then(objects=>{if(objects===null&&sceneCache.get(key)===entry)sceneCache.delete(key)},()=>{if(sceneCache.get(key)===entry)sceneCache.delete(key)});
+    return promise;
   }
   return async function handle(action,body={},auth='',ip='unknown'){
     if(action==='health')return {ok:true};
@@ -218,8 +230,23 @@ function makeApp(db, config){
     const roomId=checkedId(body.roomId);
     if(action==='poll'){
       const r=await room(u,roomId);
-      const [data,hands]=await Promise.all([pollData(roomId,r),db.select(T.hands,u.role==='teacher'?{classroom_id:roomId}:{classroom_id:roomId,student_id:u.sub},{orderBy:'raised_at',order:'asc',limit:u.role==='teacher'?100:1})]);
-      return {room:roomView(r,u),...data,chat_enabled:!!r.chat_enabled,
+      const [{boardRows,messages},hands]=await Promise.all([pollData(roomId,r),db.select(T.hands,u.role==='teacher'?{classroom_id:roomId}:{classroom_id:roomId,student_id:u.sub},{orderBy:'raised_at',order:'asc',limit:u.role==='teacher'?100:1})]);
+      let snapshot;
+      if(u.role==='student'&&body.includeScene===true){
+        const active=boardRows.find(b=>b.id===r.active_board_id)||boardRows[0];
+        let target=body.followTeacher===false?boardRows.find(b=>b.id===body.knownBoardId)||active:active;
+        if(target&&(target.id!==body.knownBoardId||Number(target.revision)!==body.knownRevision)){
+          let objects=await pollScene(target);
+          // A concurrent save may replace the snapshot between the metadata and scene reads.
+          if(objects===null){
+            const [latest]=await db.select(T.boards,{id:target.id,classroom_id:roomId},{limit:1});
+            if(latest&&!latest.deleting){target=latest;objects=await pollScene(target);const index=boardRows.findIndex(b=>b.id===target.id);if(index>=0)boardRows[index]=target;}
+          }
+          if(objects!==null)snapshot={board:viewBoard(target),objects};
+        }
+      }
+      return {room:roomView(r,u),boards:boardRows.map(viewBoard),messages,chat_enabled:!!r.chat_enabled,
+        ...(snapshot?{snapshot}:{}),
         ...(u.role==='teacher'?{hands:hands.map(h=>({student_id:h.student_id,name:h.name,raised_at:h.raised_at}))}:{handRaised:hands.length>0})};
     }
     if(action==='hand'){
