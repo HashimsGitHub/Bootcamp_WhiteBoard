@@ -1,92 +1,133 @@
-# AI Bootcamp Whiteboard v2.2.1
+# AI Bootcamp Whiteboard
 
-A simple classroom workspace for teaching AI: a native Canvas whiteboard, shared class chat and lesson resources. No student account or email required. A teacher creates a classroom and shares its access code. Students join, view lesson boards and send messages if enabled.
+## Teach visually. Learn together.
 
-The live application uses Azure Static Web Apps managed Azure Functions and **MongoDB Atlas**. All classroom data, drawings, chat and attachments are stored in the dedicated `bootcamp_whiteboard` database.
+**A free digital classroom whiteboard built for teachers, students and training providers.**
 
-## Features
+No subscriptions. No enterprise account. No Google, Outlook or Microsoft 365 sign-in. No third-party accounts or email addresses required for students.
 
-- Teacher-only editing with pen, rectangles, circles, arrows, text, sticky notes, code blocks, images, selection/movement, undo/redo, pan/zoom and presentation mode.
-- Multiple classrooms and named lesson boards, autosave, PNG and editable JSON import/export.
-- Student read-only viewing and shared chat; message moderation, teacher attachments up to 5 MB and older-message reader.
-- Individual teacher registration with unique names, salted scrypt password hashes, classroom ownership checks and signed 12-hour sessions. Students use classroom codes or scan a classroom QR invite, not accounts.
-- Browser-only demo and separate local mock classroom server, neither connected to the production database.
+[**Launch AI Bootcamp Whiteboard →**](https://tinyurl.com/AI-Whiteboard)
 
-## User accounts and administrator control
+![AI Bootcamp Whiteboard — welcome screen and teacher sign-in](docs/AI_Whiteboard.webp)
 
-- Teacher: choose **Teacher → Create teacher account**, enter a unique teacher name and a password (12–160 characters). Anyone may submit an application, but no teacher session is issued until the administrator approves it. Before approval, teacher sign-in and classroom creation are blocked. Each approved teacher sees and manages only classrooms assigned to that account.
-- Student: continue to join with class code or QR and a display name. Students are temporary session identities, not registered accounts.
-- Administrator: choose **Admin** and enter the password configured in Azure as `ADMIN_PASSWORD`. The administrator is not a database user account. The control panel shows a Pending approvals notification with a count refreshed every 30 seconds while the administrator panel is visible. Select it to review, approve or reject applicants. A rejected applicant cannot sign in; the administrator may reconsider the application. The control panel also lists teachers and classrooms, supports disabling/re-enabling teachers, resetting passwords, deleting accounts after their classrooms are removed/reassigned, transferring classroom ownership, exporting boards to JSON and permanently deleting boards or classrooms. Classroom deletion removes saved scenes, messages and attachments. A disabled teacher's existing students can still access a classroom until it is deleted.
-- For upgrades, the previous shared teacher login is retired. Existing classrooms with the legacy owner remain intact; use the admin panel to assign them to a newly registered teacher. Any teacher account registered before v2.1 without an explicit approval is moved to the pending queue, with all classroom data preserved. Approve known teachers in the admin panel before they can sign in again. Preserve `SESSION_SECRET` so classroom codes remain valid.
-- Remove the obsolete `TEACHER_PASSWORD` setting after deployment. Admin access is unavailable until `ADMIN_PASSWORD` is set; teacher registration and student joining do not require this setting.
-- Deletion is permanent. Close the class first and export required board backups before cleanup. Cleanup is scoped and retryable but not a multi-document transaction; rare interrupted writes may leave orphaned records. Admin lists show up to 1,000 records per list. For public institutional use, consider verified identities, invitation-only applications and stronger shared rate limiting.
+## Focus on teaching, not technology
 
-## Classroom invites
+Imagine starting a class without asking every student to create an account, install an app or remember another password. Simply open your whiteboard, share a classroom code or display a QR code, and start teaching.
 
-Teachers select **Code / QR** to display a classroom QR code, copy the class code, or copy a join link. Students scan the QR code with their phone camera, enter a display name and join on a dedicated student-only screen. The QR is generated locally in the browser and uses the current website domain; no third-party QR service or database changes are needed. Share invite codes and QR links only with your class.
+AI Bootcamp Whiteboard brings visual explanations, lesson resources and classroom conversations together in one easy-to-use space. Designed for AI bootcamps, it is equally useful for school lessons, coding workshops, tutoring and professional training.
 
-## Azure configuration (existing Static Web App)
+## Why choose Bootcamp Whiteboard?
 
-Existing GitHub Actions deployment remains unchanged. In Azure Portal, open your Static Web App > Settings > Environment variables > Production:
+| What you get | What it means for your classroom |
+| --- | --- |
+| **Zero cost to use** | No paid subscription, enterprise licence or per-student fee. |
+| **Zero student registration** | Students join with a classroom code or QR scan and a display name. No email or password needed. |
+| **No external sign-in** | No Google, Outlook, Microsoft or other third-party login for teachers or students. |
+| **Live classroom whiteboard** | Students follow the teacher's drawing and lesson updates automatically, in near real time. |
+| **Built-in classroom chat** | Share links, code snippets, lesson notes and files without switching to another app. |
+| **Raise your hand** | Students can request the teacher's attention without interrupting the lesson. |
+| **Saved lesson boards** | Return to your saved classroom content or export a copy for later use. |
+| **Works in your browser** | Join from a computer, tablet or phone without installing software. |
 
-| Name | Value |
-|---|---|
-| MONGODB_URI | MongoDB Atlas connection URI from Connect > Drivers (server-side secret) |
-| MONGODB_DB | bootcamp_whiteboard (default if absent) |
-| ADMIN_PASSWORD | Your private administrator password, 12+ characters |
-| SESSION_SECRET | Existing randomly generated session secret, at least 32 characters |
+## Everything a teacher needs
 
-Remove the legacy database API key variable when the migration is verified. Do not commit any connection string, database password, administrator password, or session secret to the public repository.
+- Draw freely, sketch diagrams and explain ideas with shapes, arrows, text and sticky notes.
+- Bring coding lessons to life with code blocks and images.
+- Organise your teaching into separate classrooms and lesson boards.
+- Present your whiteboard while students follow along on their own screens.
+- Share resources in the class chat, moderate messages and manage when students can participate.
+- Export boards as images or editable files to keep your own copies.
 
-**Atlas:** Ensure the cluster is running; grant the dedicated database user `readWrite` access to `bootcamp_whiteboard`; allow the Azure API's outbound addresses in Atlas Network Access. Do not expose the database with broad network access if a narrower allowlist is available. Managed Azure Functions may use changing outbound IPs; check the hosting/networking capabilities and use approved egress rules. Use a unique strong credential, rotate it if shared, and encode reserved URI characters as MongoDB documents.
+## User Guide: Your first classroom
 
-On the first successful API connection MongoDB creates required collections/indexes automatically. No separate schema initialization script is required. Data stored in the previous backend is not migrated or deleted by this release. Export any old board JSON before switching and import it into a new board if needed.
+### For teachers
 
-After GitHub Actions succeeds, hard-refresh the website, log in as teacher, create a new classroom and board, draw and save, then join from a private student window. Verify classroom chat, attachment download and persistence after reload. If an old session refers to a classroom that does not exist in the new database, sign out and log back in.
+#### 1. Register and sign in
 
-For a new deployment: Free plan, GitHub source, `main`, custom build, app location `web`, API location `api`, output location blank. In generated workflow, `skip_app_build: true` and `skip_api_build: false`. Node 22 Azure managed Functions are configured.
+- Visit [AI Bootcamp Whiteboard](https://tinyurl.com/AI-Whiteboard) and select **Teacher**.
+- Select **Create teacher account**, choose a unique teacher name and a password of at least 12 characters.
+- Wait for the administrator to approve your account. You can then sign in using your teacher name and password.
 
-## Classroom interaction
+#### 2. Create a classroom and invite your students
 
-Students can raise or lower a hand on the board even if student chat is disabled. Teachers see the named raised-hand notification on the canvas and can dismiss each request. Stale raised hands expire after approximately two hours. Chat uses Enter to send and Shift+Enter for a new line.
+- Click **+ Class**, enter a classroom name (for example, AI Bootcamp – Day 1), and create it.
+- Click **+ Board** and enter a lesson name, such as Introduction to AI.
+- Click **Code / QR** to display the classroom QR code. Project it on a classroom screen, or use **Copy code** or **Copy join link** to send an invite to students.
+- Use the **Classroom** and **Whiteboard** dropdowns to switch between your classes and lessons.
 
-## MongoDB data model
+#### 3. Explore the whiteboard tools
 
-| Collection | Purpose |
-|---|---|
-| hand_raises | Temporary classroom-scoped raised hands; cleared by student, teacher, classroom deletion or TTL expiry |
-| teachers | Individual teacher identities, salted password hashes, approval and access status, session version |
-| classrooms | Classroom ID, title, join-code hash, teacher and chat settings |
-| boards | Board metadata and authoritative scene revision pointer |
-| board_scenes | Current editable board snapshot |
-| messages | Chat, sender, sequence and optional attachment metadata |
-| attachments | Binary file contents (up to 5 MB) |
-| counters | Atomic sequence counter for ordered chat history |
+| Tool | What it does |
+| --- | --- |
+| Select | Move an existing object around the board. |
+| Pen | Write or draw freehand. |
+| Rectangle, Circle, Arrow | Build diagrams, flowcharts and visual explanations. |
+| Text and Sticky note | Add labels, instructions and reminders. |
+| Code block | Display a code example on your board. |
+| Insert image | Add an illustration or screenshot. |
+| Eraser / Delete | Remove unwanted objects. |
+| Undo / Redo | Reverse or restore an edit. |
+| Color / Width | Change your ink colour and line thickness. |
+| Pan / Zoom / Fit | Navigate the canvas, zoom in or fit the lesson content on screen. |
 
-Indexes cover classroom IDs/codes, board IDs and classroom update time, message identifiers and classroom sequence. All queries use scoped filters; students cannot access other classrooms. Board saves use conditional revision updates. Previous unreferenced scene snapshots are removed after publishing, so this is not a full revision history. Failure between scene insert and pointer update can leave an orphan snapshot. Deleted chat attachments are removed from the database; classroom cleanup also removes historical orphaned attachment binaries.
+Select a tool and draw or place it on the canvas. Click **Present** for a larger teaching area; press Escape or select **Exit presentation** to return.
 
-One reusable MongoClient pool per Azure Functions process, maxPoolSize 8 per server in the MongoDB topology, minPoolSize 0, bounded connection and queue timeouts. Multiple function instances each have a pool. No direct database access from browser code. Application session uses the same-origin X-Bootcamp-Session header (Azure SWA may rewrite standard Authorization). No CORS change is needed.
+#### 4. Communicate with your class
 
-## Local testing
+- Click **Chat** to open or hide the classroom conversation.
+- Type a message, link or announcement and press **Enter** to send it. Press **Shift + Enter** to start a new line, or click **Send**.
+- Select the code icon (`</>`) to share formatted code, or the **+** attachment button to share a file (up to 5 MB).
+- Use **Allow student messages** to enable or pause student chat.
+- When a student raises their hand, a notification with their name appears on the board. Acknowledge the student and dismiss the notification once addressed.
 
-Run the mocked tests (Node 22+):
-```bash
-node --test tests/*.test.js
-node tests/local-server.js
-```
-The test server runs on http://127.0.0.1:4173 and uses in-memory storage only. Register a teacher using any unique name and a password of at least 12 characters. Its local administrator password is `local-demo-admin`. Data resets when stopped. For the real API, install dependencies in `api` and use Azure Functions Core Tools with local environment settings (never commit local.settings.json). The frontend expects same-origin API paths.
+#### 5. Save and revisit lessons
 
-## Limits and considerations
+- Your whiteboard saves automatically. Click **Save** whenever you want to ensure that your latest changes have been saved.
+- Click **PNG** to download a picture of your lesson, or **JSON** to download an editable backup.
+- Use **Import** to restore an editable backup into a board.
+- Reopen the classroom and select a previous board when you want to revisit a lesson.
+- Click your name in the top-right corner to sign out when finished.
 
-- Atlas Free cluster has shared resources, storage and connection limits. Monitor database storage and active connections in Atlas. Images and file uploads count against storage.
-- Visible student tabs poll every 1.2 seconds, teacher tabs every three seconds (with error backoff). Board revisions are always read fresh; updated student scenes are included in the same poll response when needed. Immutable scene snapshots are briefly shared in a bounded per-instance cache, and chat is cached for up to two seconds. Completed drawing edits schedule a save after approximately 300 ms without postponing saves during continuous drawing. Students follow the teacher’s selected board by default; they can select another board and use Follow teacher to return. Polling is near real time, not WebSocket streaming; latency depends on network and database response times. Background polling pauses, and rate limits apply.
-- Board scene limit: 800 KB and 1,500 objects, image files compressed before insertion. Attachment maximum 5 MB. Export JSON backups periodically.
-- Teacher edits, students view; simultaneous student drawing is not included.
-- Use a supervised classroom, nicknames and private room codes. No private messages. Pilot-level authentication and per-instance rate limiting are not comprehensive institutional identity or abuse-prevention controls.
-- Existing SESSION_SECRET must remain stable for classroom code and token validity.
-- Mock tests validate the adapter contract, permissions, revision saves, ordering, file retrieval and connection pooling. The production deployment still needs a smoke test with the actual Atlas connection and Azure network access.
+### For students
 
-Official references:
-- https://www.mongodb.com/docs/atlas/security/ip-access-list/
-- https://www.mongodb.com/docs/drivers/node/current/connect/connection-options/connection-pools/
-- https://www.mongodb.com/docs/atlas/reference/free-shared-limitations/
+#### 1. Join your class — no account needed
+
+- Scan the classroom QR code using your phone camera, or open [AI Bootcamp Whiteboard](https://tinyurl.com/AI-Whiteboard) and select **Student**.
+- Enter your display name and your teacher's classroom code (the QR invitation fills in the code for you).
+- Click **Join classroom**.
+
+#### 2. Follow the lesson
+
+- The whiteboard updates automatically as your teacher works. You do not need to keep refreshing your browser.
+- By default, you follow the teacher's active lesson board. Choose another board from the **Whiteboard** dropdown to review it, then click **Follow teacher** to return to the active lesson.
+- Use the zoom and **Fit** controls to read the content comfortably.
+- The board is view-only for students, so you cannot accidentally erase the teacher's work.
+
+#### 3. Ask questions and share ideas
+
+- Click **Chat** to view class announcements, links and shared resources. If your teacher has enabled student messages, type a question and press **Enter** or **Send**. Use **Shift + Enter** for a new line.
+- Click **Raise hand** on the whiteboard whenever you need help. Your teacher receives a notification with your name. Click **Lower hand** if you no longer need assistance.
+- Open shared attachments or click **PNG** to download a copy of the lesson for your notes.
+- Click your display name in the top-right corner to leave the classroom.
+
+**That's it. No student accounts, no email addresses and no external sign-in.**
+
+## Designed for managed classrooms
+
+Teacher accounts require administrator approval, so creating an account does not automatically grant teaching access. Administrators can manage teachers, classrooms and saved lesson content. Teachers control their own boards; students follow along and interact through chat and raised hands.
+
+Saved boards are designed to remain available for later lessons unless cleared or deleted. Export important lessons to keep an independent copy.
+
+## Try it for yourself
+
+Curious? Select **Try a local whiteboard demo** on the welcome screen to explore the drawing tools without registering.
+
+Whether you're teaching AI fundamentals, explaining Python code or brainstorming your next big idea, give your students a shared space to learn.
+
+[**Open AI Bootcamp Whiteboard — free to use →**](https://tinyurl.com/AI-Whiteboard)
+
+---
+
+*The hosted application is free to use within the available hosting and storage capacity. Teachers need a local, administrator-approved account; students do not need to register.*
+
+[Deployment and maintenance guide](docs/TECHNICAL_GUIDE.md)
